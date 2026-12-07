@@ -57,66 +57,86 @@ func Apply(options ...Option) Option {
 
 // String applies FlagSet.StringVarP as an Option to add a string flag with shorthand.
 func String(p *string, name, shorthand string, usage string) Option {
+	def := *p
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.StringVarP(p, name, shorthand, *p, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.StringVarP(p, name, shorthand, def, usage) })
 	}
 }
 
 // Int applies FlagSet.IntVarP as an Option to add a int flag with shorthand.
 func Int(p *int, name, shorthand string, usage string) Option {
+	def := *p
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.IntVarP(p, name, shorthand, *p, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.IntVarP(p, name, shorthand, def, usage) })
 	}
 }
 
 // Bool applies FlagSet.BoolVarP as an Option to add a bool flag with shorthand.
 func Bool(p *bool, name, shorthand string, usage string) Option {
+	def := *p
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.BoolVarP(p, name, shorthand, *p, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.BoolVarP(p, name, shorthand, def, usage) })
 	}
 }
 
 // Uint applies FlagSet.UintVarP as an Option to add a uint flag with shorthand.
 func Uint(p *uint, name, shorthand string, usage string) Option {
+	def := *p
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.UintVarP(p, name, shorthand, *p, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.UintVarP(p, name, shorthand, def, usage) })
 	}
 }
 
 // Float applies FlagSet.FloatVarP as an Option to add a float flag with shorthand.
 func Float(p *float64, name, shorthand string, usage string) Option {
+	def := *p
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.Float64VarP(p, name, shorthand, *p, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.Float64VarP(p, name, shorthand, def, usage) })
 	}
 }
 
 // Time uses Var to add a time flag expecting the provided format.  The format is the same as that used in
 // time.ParseInLocation with location set to time.Local.
 func Time(p *time.Time, name, shorthand string, format string, usage string) Option {
+	def := *p
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.VarP(timeFlag{p, format, time.Local}, name, shorthand, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) {
+			*p = def
+			fs.VarP(timeFlag{p, format, time.Local}, name, shorthand, usage)
+		})
 	}
 }
 
 // UTCTime uses Var to add a time flag expecting the provided format.  The format is the same as that used in
 // time.ParseInLocation with location set to time.UTC.
 func UTCTime(p *time.Time, name, shorthand string, format string, usage string) Option {
+	def := *p
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.VarP(timeFlag{p, format, time.UTC}, name, shorthand, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) {
+			*p = def
+			fs.VarP(timeFlag{p, format, time.UTC}, name, shorthand, usage)
+		})
 	}
 }
 
 // Duration uses Var to add a duration flag with shorthand.  The time syntax is the same as used by time.ParseDuration
 func Duration(p *time.Duration, name, shorthand string, usage string) Option {
+	def := *p
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.VarP(durationFlag{p}, name, shorthand, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) {
+			*p = def
+			fs.VarP(durationFlag{p}, name, shorthand, usage)
+		})
 	}
 }
 
 // StringSlice applies FlagSet.StringSliceVarP as an Option to add a slice of strings flag with shorthand.
 func StringSlice(p *[]string, name, shorthand string, usage string) Option {
+	def := append([]string(nil), *p...)
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.StringSliceVarP(p, name, shorthand, *p, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) {
+			fs.StringSliceVarP(p, name, shorthand, append([]string(nil), def...), usage)
+		})
 	}
 }
 
@@ -225,8 +245,9 @@ func (cfg *config) Help(name string) string {
 
 // BoolFlag implements zugzug.BoolFlagger, allowing zugzug to add global boolean flags like -q / --quiet
 func (cfg *config) BoolFlag(p *bool, name, shorthand string, usage string) {
+	def := *p
 	cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) {
-		fs.BoolVarP(p, name, shorthand, *p, usage)
+		fs.BoolVarP(p, name, shorthand, def, usage)
 	})
 }
 

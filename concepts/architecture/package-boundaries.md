@@ -3,9 +3,10 @@ type: Architecture
 title: "Package Architecture"
 description: "Package boundaries, acyclic dependency layering, and context-carrier conventions across zugzug-go's six packages."
 tags: [architecture, packages, boundaries]
-generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:08:24Z"}
+generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:43:02Z"}
 verified:
   - {by: "human:swdunlop", at: "2026-12-07T00:12:13Z"}
+  - {by: "human:swdunlop", at: "2026-12-07T00:45:09Z"}
 ---
 # Package Layout
 
@@ -13,7 +14,7 @@ verified:
 
 | Package | Role | Direct internal imports |
 | --- | --- | --- |
-| `zugzug` (root) | Subcommand dispatch, env `Settings`, help output, `Verbosity`, `Main`/`New` entry points | `zug`, `zug/console`, `zug/parser` |
+| `zugzug` (root) | Subcommand dispatch, env `Settings`, help output, `Verbosity`, `Main`/`New` entry points | `zug`, `zug/console`, `zug/parser`, `zug/worker` |
 | `zug` | Serial (`Run`) and parallel (`Start`) task execution, `Task`/`NamedTask`, `Error`/`Errors`, panic recovery | `zug/worker` |
 | `zug/worker` | Context-scoped memoization table for once-by-default function tasks | none |
 | `zug/parser` | Declarative `spf13/pflag` wrapper, `Arg`/`Example` help metadata, `Custom()` pass-through | none (`spf13/pflag` only) |

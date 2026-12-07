@@ -115,3 +115,33 @@ func TestPanicRecovery(t *testing.T) {
 		t.Error("expected captured stack frames on panic")
 	}
 }
+
+func TestWithLocalState(t *testing.T) {
+	var parentCount, childCount atomic.Int32
+	parentFn := func(context.Context) error { parentCount.Add(1); return nil }
+	childFn := func(context.Context) error { childCount.Add(1); return nil }
+
+	parent := worker.With(context.Background(), worker.EmptyState())
+	if err := zug.Run(parent, parentFn); err != nil {
+		t.Fatal(err)
+	}
+
+	child := zug.WithLocalState(parent)
+	if err := zug.Run(child, parentFn, childFn); err != nil {
+		t.Fatal(err)
+	}
+	if parentCount.Load() != 1 {
+		t.Fatalf("expected parentFn to stay deduplicated in child, ran %d times", parentCount.Load())
+	}
+	if childCount.Load() != 1 {
+		t.Fatalf("expected childFn to run once in child, ran %d times", childCount.Load())
+	}
+
+	// childFn must not have leaked back to parent.
+	if err := zug.Run(parent, childFn); err != nil {
+		t.Fatal(err)
+	}
+	if childCount.Load() != 2 {
+		t.Fatalf("expected childFn to run again in parent, ran %d times", childCount.Load())
+	}
+}

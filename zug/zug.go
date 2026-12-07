@@ -17,13 +17,12 @@ import (
 	"github.com/swdunlop/zugzug-go/zug/worker"
 )
 
-// WithLocalState will provide a new context with local state table for tracking whether a task has been run.  This
-// is useful for enabling running tasks multiple times.
+// WithLocalState returns a derived context with an isolated copy of the parent's task state table via
+// worker.LocalState. Tasks already run in the parent context will not re-run in the derived context, and new tasks run
+// in the derived context will not affect the parent.
 func WithLocalState(ctx context.Context) context.Context {
-	return context.WithValue(ctx, ctxState{}, make(map[any]bool))
+	return worker.With(ctx, worker.LocalState())
 }
-
-type ctxState struct{}
 
 // Run will run each of the tasks in the order they are specified, sequentially, waiting until they complete and
 // and stopping at the first failure.

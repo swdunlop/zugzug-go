@@ -109,3 +109,43 @@ func TestCustomParser(t *testing.T) {
 		t.Fatalf("unexpected custom args: %v", args)
 	}
 }
+
+func TestRepeatedParseResetsDefaults(t *testing.T) {
+	var (
+		name  = "init"
+		count = 5
+		dur   = 2 * time.Second
+		when  = time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+		tags  = []string{"x"}
+	)
+	p := parser.New(
+		parser.String(&name, "name", "n", "name"),
+		parser.Int(&count, "count", "c", "count"),
+		parser.Duration(&dur, "dur", "d", "duration"),
+		parser.UTCTime(&when, "when", "w", "2006-01-02", "when"),
+		parser.StringSlice(&tags, "tag", "t", "tags"),
+	)
+
+	if _, err := p.Parse(context.Background(), "cmd", []string{
+		"-n", "changed", "-c", "99", "-d", "10s", "-w", "2026-12-06", "-t", "y,z",
+	}); err != nil {
+		t.Fatalf("first Parse failed: %v", err)
+	}
+	if name != "changed" || count != 99 || dur != 10*time.Second || when.Month() != 12 || len(tags) != 2 {
+		t.Fatalf("unexpected values after first Parse: %q %d %v %v %v", name, count, dur, when, tags)
+	}
+
+	// Second Parse with no flags must reset every variable back to its original default.
+	if _, err := p.Parse(context.Background(), "cmd", nil); err != nil {
+		t.Fatalf("second Parse failed: %v", err)
+	}
+	if name != "init" || count != 5 || dur != 2*time.Second || when.Month() != 1 || len(tags) != 1 || tags[0] != "x" {
+		t.Fatalf("defaults not restored on second Parse: %q %d %v %v %v", name, count, dur, when, tags)
+	}
+
+	type helper interface{ Help(string) string }
+	helpOut := p.(helper).Help("cmd")
+	if !strings.Contains(helpOut, `default "init"`) || !strings.Contains(helpOut, `default 5`) {
+		t.Fatalf("expected original defaults in Help output:\n%s", helpOut)
+	}
+}

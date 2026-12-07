@@ -16,12 +16,14 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/swdunlop/zugzug-go/zug"
 	"github.com/swdunlop/zugzug-go/zug/console"
 	"github.com/swdunlop/zugzug-go/zug/parser"
+	"github.com/swdunlop/zugzug-go/zug/worker"
 )
 
 // Main will assemble a configuration of tasks that can be performed with the provided options, and then run them based
@@ -106,20 +108,18 @@ func (seq Tasks) apply(cfg *config) {
 			cfg.err = fmt.Errorf(`task %q has nil function`, name)
 			return
 		}
-		var task zug.NamedTask
-		if name != `` {
-			task = zug.Alias(name, zug.New(it.Fn))
-		} else {
-			task = zug.New(it.Fn).(zug.NamedTask)
-			name = task.TaskName()
+		pc := reflect.ValueOf(it.Fn).Pointer()
+		if name == `` {
+			if fn := runtime.FuncForPC(pc); fn != nil {
+				name = fn.Name()
+			}
 			name = strings.TrimSuffix(name, `-fm`) // common for methods converted to functions
 			name = sanitize(name)
-			task = zug.Alias(name, task)
 		}
 		if name == `` {
 			panic(fmt.Errorf(`all zugzug tasks must have a name`))
 		}
-		cfg.bindTask(task, it.Parser, it.Settings, it.Use)
+		cfg.bindTask(workerTask{name: name, pc: pc, fn: it.Fn}, it.Parser, it.Settings, it.Use)
 	}
 }
 
@@ -148,7 +148,6 @@ type config struct {
 	beforeParse []func()
 	tasks       []boundTask
 	err         error
-	topics      []string
 	defaultTask string
 	commandName *string
 }
@@ -256,12 +255,10 @@ func (cfg *config) provideHelp(ctx context.Context) error {
 	tw := tabwriter.NewWriter(console.From(ctx).Stderr(), 0, 0, 2, ' ', 0)
 	defer func() { _ = tw.Flush() }()
 	_, _ = fmt.Fprintln(tw, `COMMANDS:`)
-	for _, topic := range cfg.topics {
-		if topic == `help` {
-			continue
-		}
-		task := cfg.matchStr(topic)
-		if task == nil {
+	for i := range cfg.tasks {
+		task := &cfg.tasks[i]
+		topic := strings.Join(task.name, ` `)
+		if topic == `` || topic == `help` {
 			continue
 		}
 		usage := task.use
@@ -302,7 +299,7 @@ func (cfg *config) provideHelp(ctx context.Context) error {
 }
 
 func (cfg *config) explainTopic(ctx context.Context, topic string) error {
-	task := cfg.matchStr(topic)
+	task := cfg.matchExact(topic)
 	if task == nil {
 		return fmt.Errorf(`no help available for %q`, topic)
 	}
@@ -359,8 +356,6 @@ func (cfg *config) bindTask(task zug.NamedTask, parser Parser, settings Settings
 	var nameSeq []string
 	if nameStr != `` {
 		nameSeq = rxSpace.Split(nameStr, -1)
-		nameStr = strings.Join(nameSeq, ` `)
-		cfg.topics = append(cfg.topics, nameStr)
 	}
 
 	cfg.tasks = append(cfg.tasks, boundTask{
@@ -375,20 +370,29 @@ func (cfg *config) bindTask(task zug.NamedTask, parser Parser, settings Settings
 
 var rxSpace = regexp.MustCompile(`\s+`)
 
-// matchStr returns the named task that matches the provided arguments, or nil if none match.
-func (cfg *config) matchStr(name string) *boundTask {
-	return cfg.match(strings.Split(name, ` `)...)
-}
-
-// match returns the named task that matches the provided arguments, or nil if none match.
-func (cfg *config) match(args ...string) *boundTask {
+// matchExact returns the named task whose full command name equals topic, or nil if none match.
+func (cfg *config) matchExact(topic string) *boundTask {
+	words := rxSpace.Split(strings.TrimSpace(topic), -1)
 	for i := range cfg.tasks {
 		task := &cfg.tasks[i]
-		if task.matches(args...) {
+		if len(task.name) == len(words) && task.matches(words...) {
 			return task
 		}
 	}
 	return nil
+}
+
+// match returns the longest-prefix named task that matches the provided arguments, or nil if none match.
+// Ties are broken by registration order.
+func (cfg *config) match(args ...string) *boundTask {
+	var best *boundTask
+	for i := range cfg.tasks {
+		task := &cfg.tasks[i]
+		if task.matches(args...) && (best == nil || len(task.name) > len(best.name)) {
+			best = task
+		}
+	}
+	return best
 }
 
 type boundTask struct {
@@ -507,3 +511,15 @@ type helpTask struct{ cfg *config }
 
 func (t helpTask) RunTask(ctx context.Context) error { return t.cfg.provideHelp(ctx) }
 func (t helpTask) TaskName() string                  { return `help` }
+
+type workerTask struct {
+	name string
+	pc   uintptr
+	fn   func(context.Context) error
+}
+
+func (t workerTask) RunTask(ctx context.Context) error {
+	return worker.Run(ctx, uint(t.pc), t.fn)
+}
+
+func (t workerTask) TaskName() string { return t.name }

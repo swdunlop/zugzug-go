@@ -114,7 +114,7 @@ func RunVet(ctx context.Context) error {
 
 ### Embedding in a REPL or Host Application
 
-Use `zugzug.New` instead of `zugzug.Main` when you want to drive command dispatch yourself—for example, inside a REPL, test suite, or host application. Pass `zugzug.CommandName("")` to omit the executable prefix from help text, and `zugzug.Console(...)` (or `console.With` on the context) to route I/O:
+Use `zugzug.New` instead of `zugzug.Main` when you want to drive command dispatch yourself—for example, inside a REPL, test suite, or host application. Pass `zugzug.CommandName("")` to omit the executable prefix from help text, `zugzug.Console(...)` (or `console.With` on the context) to route I/O, and `worker.EmptyState()` when commands should be re-runnable across turns:
 
 ```go
 cli, err := zugzug.New(
@@ -128,14 +128,14 @@ if err != nil {
 	return err
 }
 
-err = cli.Run(ctx, args...)
+err = cli.Run(worker.With(ctx, worker.EmptyState()), args...)
 ```
 
 See [./example/example.go](./example/example.go) for a complete runnable program.
 
 ## Key Behaviors to Know
 
-- **Matching order:** Tasks are matched against arguments in registration order. When using multi-word command names (such as `build linux arm64` and `build linux`), register the more specific command first.
+- **Matching order:** Tasks are matched by longest word prefix (with ties broken by registration order), so multi-word commands like `build linux arm64` and `build linux` can be registered in any order without shadowing each other.
 - **Task chaining vs. parsers:** When tasks do not have a parser, `zugzug` lets callers chain multiple tasks in a single invocation (`mytool build test`). Once a task has a parser—including when `zugzug.Verbosity()` is enabled, which attaches a parser to every task—that parser consumes the remaining arguments.
 - **Once-by-default execution:** Calling `zug.Run` or `zug.Start` with the same task function more than once in the same worker context only executes it the first time and returns the recorded error thereafter. Use `worker.With(ctx, worker.EmptyState())` to start with a clean slate or `worker.LocalState()` to snapshot prior results without leaking new ones back to the parent context.
 - **Console verbosity modes:**

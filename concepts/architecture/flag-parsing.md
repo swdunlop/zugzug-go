@@ -3,13 +3,14 @@ type: Architecture
 title: "Declarative Flag and Argument Parsing"
 description: "How zug/parser wraps spf13/pflag for per-command flags, help formatting, global flag hooks, and raw pass-through arguments."
 tags: [architecture, parser, flags, pflag]
-generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:08:24Z"}
+generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:43:02Z"}
 sources:
   - id: pflag
     resource: https://github.com/spf13/pflag
     title: "spf13/pflag"
 verified:
   - {by: "human:swdunlop", at: "2026-12-07T00:12:13Z"}
+  - {by: "human:swdunlop", at: "2026-12-07T00:45:09Z"}
 ---
 # Parser Contract
 
@@ -27,7 +28,7 @@ This design serves two purposes:
 1. **Hook injection:** `zugzug` can append global flags via `BoolFlagger` after the task table is constructed and before `Parse` runs.
 2. **Clean help formatting:** `Help(name)` receives the resolved command name (including any `CommandName` override) and formats wrapped flag usage without mutating parse state.
 
-Supported flag constructors cover standard Go types (`String`, `Int`, `Bool`, `Uint`, `Float`, `StringSlice`, and custom `Var`), plus built-in `pflag.Value` wrappers for `Duration` (`time.ParseDuration`), `Time` (`time.Local`), and `UTCTime` (`time.UTC`).
+Supported flag constructors cover standard Go types (`String`, `Int`, `Bool`, `Uint`, `Float`, `StringSlice`, and custom `Var`), plus built-in `pflag.Value` wrappers for `Duration` (`time.ParseDuration`), `Time` (`time.Local`), and `UTCTime` (`time.UTC`). Typed flag constructors snapshot the variable's initial value at option-construction time so repeated `Parse` calls reset omitted flags back to their original defaults and `Help` output never drifts to previously parsed values.
 
 # Help Metadata and Pass-Through Mode
 

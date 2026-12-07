@@ -3,10 +3,11 @@ type: Architecture
 title: "Task Execution and State Isolation"
 description: "How zug and zug/worker run tasks serially or in parallel, deduplicate executions, aggregate errors, and recover panics."
 tags: [architecture, tasks, concurrency, errors]
-generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:30:15Z"}
+generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:43:02Z"}
 verified:
   - {by: "human:swdunlop", at: "2026-12-07T00:12:13Z"}
   - {by: "human:swdunlop", at: "2026-12-07T00:35:18Z"}
+  - {by: "human:swdunlop", at: "2026-12-07T00:45:09Z"}
 ---
 # Task Abstraction
 
@@ -37,7 +38,7 @@ Tasks are expected to either be idempotent or execute at most once. `zugzug-go` 
 `zug/worker` defines two context-scoping options for `fnTask` execution:
 
 - `worker.EmptyState()` — creates a fresh state map so previously run tasks can run again.
-- `worker.LocalState()` — clones entries from the parent worker so prior results are reused, while new executions do not leak back to the parent.
+- `worker.LocalState()` — clones entries from the parent worker so prior results are reused, while new executions do not leak back to the parent (`zug.WithLocalState(ctx)` is a convenience wrapper around this option).
 
 # Panic Recovery and Error Attribution
 

@@ -3,10 +3,11 @@ type: Architecture
 title: "CLI and REPL Command Dispatch"
 description: "How the root zugzug package maps tasks to subcommands, resolves environment settings, parses flags, formats help, and supports REPL embedding."
 tags: [architecture, cli, repl, settings, dispatch]
-generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:30:15Z"}
+generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:43:02Z"}
 verified:
   - {by: "human:swdunlop", at: "2026-12-07T00:12:13Z"}
   - {by: "human:swdunlop", at: "2026-12-07T00:35:18Z"}
+  - {by: "human:swdunlop", at: "2026-12-07T00:45:09Z"}
 ---
 # Entry Points: `Main` vs. `New`
 
@@ -21,9 +22,9 @@ Every configuration automatically registers a built-in `help` task and sets the 
 
 Tasks are registered via `zugzug.Tasks` slices:
 
-- **Name derivation:** If `Name` is non-empty, it is tokenized on whitespace (`\s+`) to support multi-word commands (e.g., `list go sources`). If `Name` is empty, the function name is extracted via `zug.New(Fn)`, stripped of package prefix and `-fm` suffix, and converted to kebab-case (`ListGoSources` → `list-go-sources`).
+- **Name derivation and worker routing:** If `Name` is non-empty, it is tokenized on whitespace (`\s+`) to support multi-word commands (e.g., `list go sources`). If `Name` is empty, the function name is extracted via `runtime.FuncForPC`, stripped of package prefix and `-fm` suffix, and converted to kebab-case (`ListGoSources` → `list-go-sources`). Bound tasks dispatch through `zug/worker` keyed by function PC, so tasks deduplicate within a worker context and re-execute cleanly across REPL turns when given `worker.EmptyState()`.
 - **Context hooks captured at bind time:** `zugzug.Console(...)` appends context hooks to `cfg.with`. Each `boundTask` copies the current `cfg.with` slice when bound, so option order relative to `zugzug.Tasks` determines which console options apply to which tasks. `zugzug.Verbosity()` applies globally after all options are registered, regardless of option order.
-- **First-match prefix lookup:** `cfg.match(args...)` scans registered tasks in declaration order and returns the first task whose word sequence matches the prefix of `args`. More specific multi-word commands must therefore be registered before shorter prefixes.
+- **Longest-prefix lookup:** `cfg.match(args...)` scans registered tasks and returns the longest matching word prefix (breaking ties by registration order), so registration order between shorter and longer multi-word commands does not shadow more specific commands. Topic help (`help <topic>`) requires an exact command-name match.
 
 # Two-Phase Dispatch and Chaining
 

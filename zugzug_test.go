@@ -11,6 +11,7 @@ import (
 	zugzug "github.com/swdunlop/zugzug-go"
 	"github.com/swdunlop/zugzug-go/zug/console"
 	"github.com/swdunlop/zugzug-go/zug/parser"
+	"github.com/swdunlop/zugzug-go/zug/worker"
 )
 
 func TestExitErrorUnwrapsThroughRun(t *testing.T) {
@@ -216,5 +217,85 @@ func TestChainingWithoutParser(t *testing.T) {
 	}
 	if len(order) != 2 || order[0] != "one" || order[1] != "two" {
 		t.Fatalf("unexpected execution order: %v", order)
+	}
+}
+
+func TestREPLReExecutionWithEmptyState(t *testing.T) {
+	runs := 0
+	cli, err := zugzug.New(zugzug.Tasks{
+		{Name: "status", Fn: func(context.Context) error { runs++; return nil }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Within the same worker context, chaining the same task deduplicates to one execution.
+	ctx := worker.With(context.Background(), worker.EmptyState())
+	if err := cli.Run(ctx, "status", "status"); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 1 {
+		t.Fatalf("expected 1 run within same worker context, got %d", runs)
+	}
+
+	// A fresh EmptyState context allows re-running on the same zugzug.Interface (REPL turn).
+	ctx2 := worker.With(context.Background(), worker.EmptyState())
+	if err := cli.Run(ctx2, "status"); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 2 {
+		t.Fatalf("expected 2 runs across fresh EmptyState contexts, got %d", runs)
+	}
+}
+
+func TestLongestPrefixMatchAndHelp(t *testing.T) {
+	var ran []string
+	cli, err := zugzug.New(
+		zugzug.CommandName("tool"),
+		zugzug.Tasks{
+			// Register shorter prefix BEFORE longer commands.
+			{Name: "build", Use: "builds default target", Fn: func(context.Context) error { ran = append(ran, "build"); return nil }},
+			{Name: "build macos", Use: "builds macos target", Fn: func(context.Context) error { ran = append(ran, "build macos"); return nil }},
+			{Name: "build macos x86", Use: "builds macos x86 target", Fn: func(context.Context) error { ran = append(ran, "build macos x86"); return nil }},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"build", "macos", "x86"}, "build macos x86"},
+		{[]string{"build", "macos"}, "build macos"},
+		{[]string{"build"}, "build"},
+	} {
+		ran = nil
+		ctx := worker.With(context.Background(), worker.EmptyState())
+		if err := cli.Run(ctx, tc.args...); err != nil {
+			t.Fatalf("Run(%v) failed: %v", tc.args, err)
+		}
+		if len(ran) != 1 || ran[0] != tc.want {
+			t.Fatalf("Run(%v) ran %v, want [%q]", tc.args, ran, tc.want)
+		}
+	}
+
+	// Top-level help must display each command's own Use description.
+	var stderr bytes.Buffer
+	ctx := console.With(context.Background(), console.Stderr(&stderr))
+	if err := cli.Run(ctx, "help"); err != nil {
+		t.Fatal(err)
+	}
+	out := stderr.String()
+	for _, want := range []string{"builds default target", "builds macos target", "builds macos x86 target"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help missing %q:\n%s", want, out)
+		}
+	}
+
+	// Unknown sub-topic under an existing prefix must error rather than matching the prefix.
+	if err := cli.Run(ctx, "help", "build", "bogus"); err == nil {
+		t.Fatal("expected error for unknown topic 'build bogus'")
 	}
 }
