@@ -3,9 +3,10 @@ type: Architecture
 title: "Context-Scoped Console and Command Tracing"
 description: "How zug/console and zug/console/indent isolate process I/O, environment, working directory, verbosity modes, and POSIX command tracing."
 tags: [architecture, console, exec, tracing, io]
-generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:08:24Z"}
+generated: {by: "antigravity/gemini-4", at: "2026-12-07T01:46:34Z"}
 verified:
   - {by: "human:swdunlop", at: "2026-12-07T00:12:13Z"}
+  - {by: "human:swdunlop", at: "2026-12-07T01:49:08Z"}
 ---
 # Virtual Console Model
 
@@ -13,7 +14,7 @@ verified:
 
 - **`console.With(ctx, options...)`** copies the parent `*config` by value, applies options (`Stdout`, `Stderr`, `Stdin`, `Dir`, `Env`, `FullEnv`, `TeeStdout`, `TeeStderr`, `TeeStdin`, `Indent`, `Verbose`, `Quiet`, `Silent`, `Apply`), and stores the new pointer in the derived context. Child scopes cannot mutate parent consoles.
 - **`console.From(ctx)`** returns the context's console or lazily initializes a default console once (`sync.Once`) from `os.Stdout`, `os.Stderr`, and `os.Environ()`. Initialization is deferred until first use so process startup code can adjust standard streams or environment before defaults are captured.
-- **`Stdin` is intentionally nil by default.** Unlike `stdout` and `stderr`, `initDefaultConfig` leaves `stdin` unset so background or embedded tasks do not inadvertently contend with the host process for terminal input unless explicitly wired with `console.Stdin(...)`.
+- **`Stdin` is nil by default and single-consumer.** Unlike `stdout` and `stderr` (fan-in sinks), `stdin` is a destructive stream that cannot be safely shared across concurrent tasks. `initDefaultConfig` leaves `stdin` unset so embedded or parallel tasks do not contend with the host process for terminal input. Callers that need stdin opt in explicitly via `console.Stdin(...)` and read it via `console.From(ctx).Stdin()` or subprocess execution, taking responsibility for single-consumer ownership.
 
 # Command Execution and Verbosity Modes
 
@@ -37,7 +38,7 @@ verified:
 
 - Executable paths found via `exec.LookPath` are shortened to their base filename.
 - Arguments matching safe unquoted characters are emitted verbatim; others are single-quoted with escaping.
-- Environment prefix rendering skips the shared prefix with `os.Environ()` so only added or overridden variables are formatted.
+- Environment prefix rendering skips the shared prefix with `os.Environ()` so only added or overridden variables are formatted. Because novel `console.Env` / `console.FullEnv` variables appear in `>> ` traces under normal, verbose, and quiet-on-failure modes, callers passing secrets should pair them with `console.Silent()`.
 
 # Indentation Writer (`zug/console/indent`)
 

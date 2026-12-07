@@ -170,3 +170,24 @@ func TestWithLocalState(t *testing.T) {
 		t.Fatalf("expected childFn to run again in parent, ran %d times", childCount.Load())
 	}
 }
+
+func TestWithEmptyState(t *testing.T) {
+	var runs atomic.Int32
+	fn := func(context.Context) error { runs.Add(1); return nil }
+
+	parent := zug.WithEmptyState(context.Background())
+	if err := zug.Run(parent, fn, fn); err != nil {
+		t.Fatal(err)
+	}
+	if runs.Load() != 1 {
+		t.Fatalf("expected 1 run in parent, got %d", runs.Load())
+	}
+
+	fresh := zug.WithEmptyState(parent)
+	if err := zug.Run(fresh, fn); err != nil {
+		t.Fatal(err)
+	}
+	if runs.Load() != 2 {
+		t.Fatalf("expected 2 runs after WithEmptyState, got %d", runs.Load())
+	}
+}

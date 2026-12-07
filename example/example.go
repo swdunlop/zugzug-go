@@ -17,37 +17,59 @@ import (
 	"github.com/swdunlop/zugzug-go/zug/parser"
 )
 
-var port = `8080`
-var requestTimeLimit = time.Second
+var (
+	port             = `8080`
+	requestTimeLimit = time.Second
+	sleepTime        = time.Second
+)
 
 func main() {
 	// Main will take over the program, running tasks based on the command line arguments.
-	zugzug.Main(zugzug.Tasks{
-		{Fn: Check, Use: `runs all of the checks`},
-		{Fn: CheckSpelling, Use: `checks spelling`},
-		{Fn: CheckLinks, Use: `checks links`},
-		{Fn: GenerateHTML, Use: `generates HTML`},
-		// The next three are a little silly, but show off how to alias tasks.
-		{Fn: ListGoSources, Use: `finds Go source files`},
-		{Name: `list go-sources`, Fn: ListGoSources, Use: `finds Go source files`},
-		{Name: `list go sources`, Fn: ListGoSources, Use: `finds Go source files`},
-		{Fn: Sleep, Use: `sleeps for a certain amount of time`, Parser: parser.New(
-			parser.Duration(&sleepTime, `duration`, `t`, `how long to sleep`),
-		)},
-		{Name: `serve`, Fn: ServeSite, Use: `serves the site`, Settings: zugzug.Settings{
-			{Var: &port, Name: `PORT`, Use: `the port to serve on`},
-			{Var: &requestTimeLimit, Name: `REQUEST_TIME_LIMIT`, Use: `the time limit for requests`},
-		}},
-		{Name: `ql`, Fn: RunQL, Use: `runs the QL command line utility`, Parser: parser.Custom()},
-	})
+	zugzug.Main(
+		zugzug.Verbosity(),
+		zugzug.Tasks{
+			{Fn: Check, Use: `runs all checks in parallel`},
+			{Fn: CheckSpelling, Use: `checks spelling`},
+			{Fn: CheckLinks, Use: `checks links`},
+			{Fn: GenerateHTML, Use: `generates HTML`},
+			// Multi-word aliases for the same Go function.
+			{Fn: ListGoSources, Use: `finds Go source files`},
+			{Name: `list go-sources`, Fn: ListGoSources, Use: `finds Go source files`},
+			{Name: `list go sources`, Fn: ListGoSources, Use: `finds Go source files`},
+			{
+				Fn:  Sleep,
+				Use: `sleeps for a specified duration`,
+				Parser: parser.New(
+					parser.Duration(&sleepTime, `duration`, `t`, `how long to sleep`),
+					parser.Example(`example sleep -t 250ms`, `sleep for 250 milliseconds`),
+				),
+			},
+			{
+				Name: `serve`,
+				Fn:   ServeSite,
+				Use:  `serves the site`,
+				Parser: parser.New(
+					parser.String(&port, `port`, `p`, `the port to serve on (overrides PORT)`),
+					parser.Duration(&requestTimeLimit, `timeout`, `t`, `request time limit (overrides REQUEST_TIME_LIMIT)`),
+					parser.Arg(`dir`, `directory to serve`, false),
+					parser.Example(`PORT=9090 example serve ./public`, `serve ./public on port 9090`),
+				),
+				Settings: zugzug.Settings{
+					{Var: &port, Name: `PORT`, Use: `the port to serve on`},
+					{Var: &requestTimeLimit, Name: `REQUEST_TIME_LIMIT`, Use: `the time limit for requests`},
+				},
+			},
+			{Name: `ql`, Fn: RunQL, Use: `runs the QL command line utility`, Parser: parser.Custom()},
+		},
+	)
 }
 
 func ServeSite(ctx context.Context) error {
-	return console.Print(ctx, `serving on port`, port)
+	return console.Printf(ctx, "serving on port %s (timeout %s, args %v)\n", port, requestTimeLimit, parser.Args(ctx))
 }
 
 func Check(ctx context.Context) error {
-	return zug.Run(ctx,
+	return zug.Start(ctx,
 		CheckSpelling,
 		CheckLinks,
 	)
@@ -83,5 +105,3 @@ func Sleep(ctx context.Context) error {
 	}
 	return nil
 }
-
-var sleepTime = time.Second

@@ -149,3 +149,33 @@ func TestRepeatedParseResetsDefaults(t *testing.T) {
 		t.Fatalf("expected original defaults in Help output:\n%s", helpOut)
 	}
 }
+
+func TestPackageLevelParserLateDefaultInit(t *testing.T) {
+	var host string
+	p := parser.New(parser.String(&host, "host", "h", "server host"))
+
+	// Simulate init()/main() setting default AFTER parser.New(...) was called at package scope.
+	host = "prod.local"
+
+	if _, err := p.Parse(context.Background(), "cmd", nil); err != nil {
+		t.Fatal(err)
+	}
+	if host != "prod.local" {
+		t.Fatalf("expected late-initialized default %q, got %q", "prod.local", host)
+	}
+
+	if _, err := p.Parse(context.Background(), "cmd", []string{"-h", "override.local"}); err != nil {
+		t.Fatal(err)
+	}
+	if host != "override.local" {
+		t.Fatalf("expected override %q, got %q", "override.local", host)
+	}
+
+	// Next Parse with no flags resets back to the lazily snapshotted default.
+	if _, err := p.Parse(context.Background(), "cmd", nil); err != nil {
+		t.Fatal(err)
+	}
+	if host != "prod.local" {
+		t.Fatalf("expected reset to %q, got %q", "prod.local", host)
+	}
+}

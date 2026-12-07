@@ -3,11 +3,12 @@ type: Architecture
 title: "Task Execution and State Isolation"
 description: "How zug and zug/worker run tasks serially or in parallel, deduplicate executions, aggregate errors, and recover panics."
 tags: [architecture, tasks, concurrency, errors]
-generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:43:02Z"}
+generated: {by: "antigravity/gemini-4", at: "2026-12-07T01:35:41Z"}
 verified:
   - {by: "human:swdunlop", at: "2026-12-07T00:12:13Z"}
   - {by: "human:swdunlop", at: "2026-12-07T00:35:18Z"}
   - {by: "human:swdunlop", at: "2026-12-07T00:45:09Z"}
+  - {by: "human:swdunlop", at: "2026-12-07T01:49:08Z"}
 ---
 # Task Abstraction
 
@@ -37,7 +38,7 @@ Tasks are expected to either be idempotent or execute at most once. `zugzug-go` 
 
 `zug/worker` defines two context-scoping options for `fnTask` execution:
 
-- `worker.EmptyState()` — creates a fresh state map so previously run tasks can run again.
+- `worker.EmptyState()` — creates a fresh state map so previously run tasks can run again (`zug.WithEmptyState(ctx)` is a convenience wrapper around this option).
 - `worker.LocalState()` — clones entries from the parent worker so prior results are reused, while new executions do not leak back to the parent (`zug.WithLocalState(ctx)` is a convenience wrapper around this option).
 
 # Panic Recovery and Error Attribution
@@ -45,7 +46,7 @@ Tasks are expected to either be idempotent or execute at most once. `zugzug-go` 
 Every task invocation runs inside `runTask`, which wraps failures in `zug.Error{Task, Err, Stack}`:
 
 - Normal errors populate `Task` and `Err`.
-- Panics are caught with `recover()`, converted to an `error`, and annotated with up to 64 stack frames via `runtime.Callers`.
+- Panics are caught with `recover()`, converted to an `error`, and annotated with up to 64 stack frames via `runtime.Callers`. Both `zug/worker` and `zug.New` record a panic error before letting the original panic propagate out of `sync.Once.Do`, so subsequent retries in the same worker or task instance return an error rather than `nil`.
 - Setting `zug.Debug = true` re-panics after capturing the stack so debuggers and test runners can inspect the original panic directly.
 
 `zug.Error` implements `Unwrap() error` and `zug.Errors` implements `Unwrap() []error` so `errors.Is` and `errors.As` traverse task error wrappers (including `zugzug.Exit`). `zug.Errors.Error()` returns `""` for zero errors, the single error's message for one error, and `"<N> errors"` when multiple parallel tasks fail.

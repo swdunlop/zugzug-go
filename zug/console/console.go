@@ -4,6 +4,8 @@
 // This source code is licensed under the BSD-style license found in the
 // LICENSE file in the root directory of this source tree.
 
+// Package console provides a context-carried virtual console for stdout/stderr/stdin, working directory,
+// environment variables, subprocess execution, verbosity control, and POSIX command tracing.
 package console
 
 import (
@@ -189,6 +191,10 @@ type Interface interface {
 	// Stderr returns the current stderr writer.
 	Stderr() io.Writer
 
+	// Stdin returns the current stdin reader, or nil if none was configured with Stdin.
+	// Unlike Stdout and Stderr, Stdin is a single-consumer stream and is not safe to share across concurrent tasks.
+	Stdin() io.Reader
+
 	// verbosity returns the current verbosity for Run and Eval.  (This does not affect Command.)
 	//
 	// This defaults to printing the commands that are run, but not relaying stderr.
@@ -280,12 +286,20 @@ func Stdin(stdin io.Reader) Option {
 }
 
 // FullEnv specifies the environment to use for the console, without appending to the previous environment.
+//
+// Note: novel environment variables (entries differing from os.Environ) are included in `>> ` command trace lines
+// printed by Run and Eval in normal, verbose, and quiet-on-failure modes. Pair with Silent() (or avoid passing
+// secrets via FullEnv) if stderr traces are exposed.
 func FullEnv(env []string) Option {
 	return func(cfg *config) { cfg.env = env }
 }
 
 // Env adds the provided environment variables to the console environment, use FullEnv to specify the full environment
 // without appending.
+//
+// Note: variables added with Env are included in `>> ` command trace lines printed by Run and Eval in normal, verbose,
+// and quiet-on-failure modes. Pair with Silent() (or Quiet() if only suppressing successful runs) when passing
+// sensitive values so secrets are not echoed to stderr.
 func Env(env ...string) Option {
 	return func(cfg *config) {
 		cfg.env = append(cfg.env[:len(cfg.env):len(cfg.env)], env...)

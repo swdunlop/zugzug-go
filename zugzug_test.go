@@ -398,3 +398,130 @@ func TestDefaultMultiWordAndHelpDoesNotMutateCallerArgs(t *testing.T) {
 		t.Fatalf("Run mutated caller args slice: got %q, want %q", callerArgs[0], "--help")
 	}
 }
+
+func TestNamedTaskAndSettingTypes(t *testing.T) {
+	port := "8080"
+	makeSetting := func(p *string) zugzug.Setting {
+		return zugzug.Setting{Var: p, Name: "PORT", Use: "listen port"}
+	}
+	makeTask := func() zugzug.Task {
+		return zugzug.Task{
+			Name:     "serve",
+			Use:      "serves traffic",
+			Settings: zugzug.Settings{makeSetting(&port)},
+			Fn:       func(context.Context) error { return nil },
+		}
+	}
+
+	cli, err := zugzug.New(zugzug.Tasks{makeTask()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := console.With(worker.With(context.Background(), worker.EmptyState()), console.FullEnv([]string{"PORT=9191"}))
+	if err := cli.Run(ctx, "serve"); err != nil {
+		t.Fatal(err)
+	}
+	if port != "9191" {
+		t.Fatalf("expected PORT=9191, got %q", port)
+	}
+}
+
+func TestSettingsAndParserPrecedence(t *testing.T) {
+	port := "8080"
+	timeout := time.Second
+	var errOut bytes.Buffer
+
+	cli, err := zugzug.New(
+		zugzug.Console(console.Stderr(&errOut)),
+		zugzug.Tasks{
+			{
+				Name: "serve",
+				Use:  "serves traffic",
+				Parser: parser.New(
+					parser.String(&port, "port", "p", "listen port"),
+					parser.Duration(&timeout, "timeout", "t", "request timeout"),
+				),
+				Settings: zugzug.Settings{
+					{Var: &port, Name: "PORT", Use: "listen port"},
+					{Var: &timeout, Name: "REQUEST_TIME_LIMIT", Use: "request timeout"},
+				},
+				Fn: func(context.Context) error { return nil },
+			},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	freshCtx := func(env ...string) context.Context {
+		return console.With(worker.With(context.Background(), worker.EmptyState()), console.FullEnv(env))
+	}
+
+	// 1. Env var overrides default when flag is omitted.
+	if err := cli.Run(freshCtx("PORT=9090", "REQUEST_TIME_LIMIT=5s"), "serve"); err != nil {
+		t.Fatal(err)
+	}
+	if port != "9090" || timeout != 5*time.Second {
+		t.Fatalf("env should override defaults: got port=%q timeout=%v", port, timeout)
+	}
+
+	// 2. Explicit CLI flag overrides env var.
+	if err := cli.Run(freshCtx("PORT=9090", "REQUEST_TIME_LIMIT=5s"), "serve", "--port", "7070", "--timeout", "10s"); err != nil {
+		t.Fatal(err)
+	}
+	if port != "7070" || timeout != 10*time.Second {
+		t.Fatalf("CLI flag should override env: got port=%q timeout=%v", port, timeout)
+	}
+
+	// 3. Explicit CLI flag set to the original default STILL overrides env var.
+	if err := cli.Run(freshCtx("PORT=9090"), "serve", "--port", "8080"); err != nil {
+		t.Fatal(err)
+	}
+	if port != "8080" {
+		t.Fatalf("explicit default CLI flag should override env: got port=%q", port)
+	}
+
+	// 4. Invalid env var does NOT block --help.
+	errOut.Reset()
+	if err := cli.Run(freshCtx("REQUEST_TIME_LIMIT=notaduration"), "serve", "--help"); err != nil {
+		t.Fatalf("--help should succeed despite invalid env var: %v", err)
+	}
+	if !strings.Contains(errOut.String(), "--timeout") {
+		t.Fatalf("expected --timeout in help output, got:\n%s", errOut.String())
+	}
+
+	// 5. Subsequent run with neither env nor flag resets back to initial defaults.
+	if err := cli.Run(freshCtx(), "serve"); err != nil {
+		t.Fatal(err)
+	}
+	if port != "8080" || timeout != time.Second {
+		t.Fatalf("expected reset to original defaults, got port=%q timeout=%v", port, timeout)
+	}
+}
+
+func TestClosureFactoryTasksDoNotCollide(t *testing.T) {
+	var built []string
+	makeBuild := func(arch string) func(context.Context) error {
+		return func(context.Context) error {
+			built = append(built, arch)
+			return nil
+		}
+	}
+
+	cli, err := zugzug.New(zugzug.Tasks{
+		{Name: "build amd64", Fn: makeBuild("amd64")},
+		{Name: "build arm64", Fn: makeBuild("arm64")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Chaining both closure-factory tasks in one run must run both, while repeating one deduplicates.
+	ctx := worker.With(context.Background(), worker.EmptyState())
+	if err := cli.Run(ctx, "build", "amd64", "build", "arm64", "build", "amd64"); err != nil {
+		t.Fatal(err)
+	}
+	if len(built) != 2 || built[0] != "amd64" || built[1] != "arm64" {
+		t.Fatalf("expected [amd64 arm64], got %v", built)
+	}
+}

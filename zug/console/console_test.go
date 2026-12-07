@@ -155,3 +155,14 @@ func TestEval(t *testing.T) {
 		t.Fatalf("got %q, want %q", out, "hello")
 	}
 }
+
+func TestConsoleInterfaceStdin(t *testing.T) {
+	if got := console.From(context.Background()).Stdin(); got != nil {
+		t.Fatalf("expected nil default Stdin, got %v", got)
+	}
+	r := strings.NewReader("input")
+	ctx := console.With(context.Background(), console.Stdin(r))
+	if got := console.From(ctx).Stdin(); got != r {
+		t.Fatalf("expected configured Stdin reader, got %v", got)
+	}
+}

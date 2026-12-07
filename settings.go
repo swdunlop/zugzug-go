@@ -17,12 +17,15 @@ import (
 	"github.com/swdunlop/zugzug-go/zug/console"
 )
 
-// Settings provide a way to configure data from an environment.
-type Settings []struct {
+// Setting describes a single environment-backed variable for a task.
+type Setting struct {
 	Var  any
 	Name string
 	Use  string
 }
+
+// Settings provide a way to configure data from an environment.
+type Settings []Setting
 
 // Apply will resolve settings by name using the provided lookup function, stopping at the first error.
 func (seq Settings) Apply(lookup func(string) (string, bool)) error {

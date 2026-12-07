@@ -92,15 +92,18 @@ func Default(taskName string) Option {
 	return fnOption(func(cfg *config) { cfg.defaultTask = taskName })
 }
 
-// Tasks specify a set of tasks that can be run by a Zugzug configuration and can be provided as an option to New and
-// Main.
-type Tasks []struct {
+// Task describes a single command entry in Tasks.
+type Task struct {
 	Name     string                      // if empty, the name of the function will be used
 	Fn       func(context.Context) error // the task function
 	Use      string                      // if non-empty, explains what the task does
 	Parser   Parser                      // if non-nil this will be used to parse additional arguments and flags
 	Settings Settings                    // will be configured using the console environment
 }
+
+// Tasks specify a set of tasks that can be run by a Zugzug configuration and can be provided as an option to New and
+// Main.
+type Tasks []Task
 
 func (seq Tasks) apply(cfg *config) {
 	for _, it := range seq {
@@ -118,9 +121,11 @@ func (seq Tasks) apply(cfg *config) {
 			name = sanitize(name)
 		}
 		if name == `` {
-			panic(fmt.Errorf(`all zugzug tasks must have a name`))
+			cfg.err = fmt.Errorf(`all zugzug tasks must have a name`)
+			return
 		}
-		cfg.bindTask(workerTask{name: name, pc: pc, fn: it.Fn}, it.Parser, it.Settings, it.Use)
+		id := uint(len(cfg.tasks) + 1)
+		cfg.bindTask(workerTask{id: id, name: name, fn: it.Fn}, it.Parser, it.Settings, it.Use)
 	}
 }
 
@@ -195,19 +200,21 @@ func (cfg *config) Run(ctx context.Context, args ...string) error {
 		for _, with := range task.with {
 			taskCtx = with(taskCtx)
 		}
+		var parseName string
+		var parseArgs []string
 		if task.parser != nil {
-			var err error
 			for _, reset := range cfg.beforeParse {
 				reset()
 			}
-			parseName := cfg.baseCommandName()
+			parseName = cfg.baseCommandName()
 			taskName := strings.Join(task.name, ` `)
 			if parseName == `` {
 				parseName = taskName
 			} else {
 				parseName += ` ` + taskName
 			}
-			parsedCtx, err := task.parser.Parse(taskCtx, parseName, args)
+			parseArgs = args
+			parsedCtx, err := task.parser.Parse(taskCtx, parseName, parseArgs)
 			if err != nil {
 				return err
 			}
@@ -231,6 +238,18 @@ func (cfg *config) Run(ctx context.Context, args ...string) error {
 			err := task.settings.Apply(envLookup(taskCtx))
 			if err != nil {
 				return fmt.Errorf(`%w in %q`, err, strings.Join(task.name, ` `))
+			}
+			// Re-apply explicit CLI flags on top of environment settings so CLI flags win over env vars.
+			if len(parseArgs) > 0 {
+				if op, ok := task.parser.(overlayParser); ok {
+					parsedCtx, err := op.ParseOverlay(taskCtx, parseName, parseArgs)
+					if err != nil {
+						return err
+					}
+					if parsedCtx != nil {
+						taskCtx = parsedCtx
+					}
+				}
 			}
 		}
 		jobs = append(jobs, job{ctx: taskCtx, task: task.task})
@@ -505,6 +524,10 @@ func (ex Exit) Error() string { return fmt.Sprint(`exit code `, int(ex)) }
 
 type parserHook func(parser.Interface)
 
+type overlayParser interface {
+	ParseOverlay(ctx context.Context, name string, arguments []string) (context.Context, error)
+}
+
 type contextHook func(context.Context) context.Context
 
 type helpTask struct{ cfg *config }
@@ -513,13 +536,13 @@ func (t helpTask) RunTask(ctx context.Context) error { return t.cfg.provideHelp(
 func (t helpTask) TaskName() string                  { return `help` }
 
 type workerTask struct {
+	id   uint
 	name string
-	pc   uintptr
 	fn   func(context.Context) error
 }
 
 func (t workerTask) RunTask(ctx context.Context) error {
-	return worker.Run(ctx, uint(t.pc), t.fn)
+	return worker.Run(ctx, t.id, t.fn)
 }
 
 func (t workerTask) TaskName() string { return t.name }

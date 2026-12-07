@@ -4,12 +4,15 @@
 // This source code is licensed under the BSD-style license found in the
 // LICENSE file in the root directory of this source tree.
 
+// Package parser wraps spf13/pflag for declarative per-command flag parsing, structured help formatting,
+// global flag injection, and raw pass-through arguments.
 package parser
 
 import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -57,51 +60,95 @@ func Apply(options ...Option) Option {
 
 // String applies FlagSet.StringVarP as an Option to add a string flag with shorthand.
 func String(p *string, name, shorthand string, usage string) Option {
-	def := *p
+	var once sync.Once
+	var def string
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.StringVarP(p, name, shorthand, def, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet, reset bool) {
+			once.Do(func() { def = *p })
+			val := *p
+			if reset {
+				val = def
+			}
+			fs.StringVarP(p, name, shorthand, val, usage)
+		})
 	}
 }
 
 // Int applies FlagSet.IntVarP as an Option to add a int flag with shorthand.
 func Int(p *int, name, shorthand string, usage string) Option {
-	def := *p
+	var once sync.Once
+	var def int
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.IntVarP(p, name, shorthand, def, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet, reset bool) {
+			once.Do(func() { def = *p })
+			val := *p
+			if reset {
+				val = def
+			}
+			fs.IntVarP(p, name, shorthand, val, usage)
+		})
 	}
 }
 
 // Bool applies FlagSet.BoolVarP as an Option to add a bool flag with shorthand.
 func Bool(p *bool, name, shorthand string, usage string) Option {
-	def := *p
+	var once sync.Once
+	var def bool
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.BoolVarP(p, name, shorthand, def, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet, reset bool) {
+			once.Do(func() { def = *p })
+			val := *p
+			if reset {
+				val = def
+			}
+			fs.BoolVarP(p, name, shorthand, val, usage)
+		})
 	}
 }
 
 // Uint applies FlagSet.UintVarP as an Option to add a uint flag with shorthand.
 func Uint(p *uint, name, shorthand string, usage string) Option {
-	def := *p
+	var once sync.Once
+	var def uint
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.UintVarP(p, name, shorthand, def, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet, reset bool) {
+			once.Do(func() { def = *p })
+			val := *p
+			if reset {
+				val = def
+			}
+			fs.UintVarP(p, name, shorthand, val, usage)
+		})
 	}
 }
 
 // Float applies FlagSet.FloatVarP as an Option to add a float flag with shorthand.
 func Float(p *float64, name, shorthand string, usage string) Option {
-	def := *p
+	var once sync.Once
+	var def float64
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.Float64VarP(p, name, shorthand, def, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet, reset bool) {
+			once.Do(func() { def = *p })
+			val := *p
+			if reset {
+				val = def
+			}
+			fs.Float64VarP(p, name, shorthand, val, usage)
+		})
 	}
 }
 
 // Time uses Var to add a time flag expecting the provided format.  The format is the same as that used in
 // time.ParseInLocation with location set to time.Local.
 func Time(p *time.Time, name, shorthand string, format string, usage string) Option {
-	def := *p
+	var once sync.Once
+	var def time.Time
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) {
-			*p = def
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet, reset bool) {
+			once.Do(func() { def = *p })
+			if reset {
+				*p = def
+			}
 			fs.VarP(timeFlag{p, format, time.Local}, name, shorthand, usage)
 		})
 	}
@@ -110,10 +157,14 @@ func Time(p *time.Time, name, shorthand string, format string, usage string) Opt
 // UTCTime uses Var to add a time flag expecting the provided format.  The format is the same as that used in
 // time.ParseInLocation with location set to time.UTC.
 func UTCTime(p *time.Time, name, shorthand string, format string, usage string) Option {
-	def := *p
+	var once sync.Once
+	var def time.Time
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) {
-			*p = def
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet, reset bool) {
+			once.Do(func() { def = *p })
+			if reset {
+				*p = def
+			}
 			fs.VarP(timeFlag{p, format, time.UTC}, name, shorthand, usage)
 		})
 	}
@@ -121,10 +172,14 @@ func UTCTime(p *time.Time, name, shorthand string, format string, usage string) 
 
 // Duration uses Var to add a duration flag with shorthand.  The time syntax is the same as used by time.ParseDuration
 func Duration(p *time.Duration, name, shorthand string, usage string) Option {
-	def := *p
+	var once sync.Once
+	var def time.Duration
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) {
-			*p = def
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet, reset bool) {
+			once.Do(func() { def = *p })
+			if reset {
+				*p = def
+			}
 			fs.VarP(durationFlag{p}, name, shorthand, usage)
 		})
 	}
@@ -132,10 +187,18 @@ func Duration(p *time.Duration, name, shorthand string, usage string) Option {
 
 // StringSlice applies FlagSet.StringSliceVarP as an Option to add a slice of strings flag with shorthand.
 func StringSlice(p *[]string, name, shorthand string, usage string) Option {
-	def := append([]string(nil), *p...)
+	var once sync.Once
+	var def []string
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) {
-			fs.StringSliceVarP(p, name, shorthand, append([]string(nil), def...), usage)
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet, reset bool) {
+			once.Do(func() { def = append([]string(nil), *p...) })
+			var val []string
+			if reset {
+				val = append([]string(nil), def...)
+			} else {
+				val = append([]string(nil), *p...)
+			}
+			fs.StringSliceVarP(p, name, shorthand, val, usage)
 		})
 	}
 }
@@ -143,7 +206,7 @@ func StringSlice(p *[]string, name, shorthand string, usage string) Option {
 // Var applies FlagSet.VarP as an Option to add a variable flag with shorthand.
 func Var(p Value, name, shorthand string, usage string) Option {
 	return func(cfg *config) {
-		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) { fs.VarP(p, name, shorthand, usage) })
+		cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet, _ bool) { fs.VarP(p, name, shorthand, usage) })
 	}
 }
 
@@ -176,14 +239,24 @@ type exampleArg struct {
 }
 
 type config struct {
-	flagOptions []func(*pflag.FlagSet)
+	flagOptions []func(*pflag.FlagSet, bool)
 	positionals []positionalArg
 	examples    []exampleArg
 }
 
 // Parse implements Parser.
 func (cfg *config) Parse(ctx context.Context, name string, arguments []string) (context.Context, error) {
-	fs := cfg.flagset(name)
+	return cfg.parse(ctx, name, arguments, true)
+}
+
+// ParseOverlay parses arguments without resetting flag variables back to their initial defaults first,
+// allowing explicit CLI flags to override values applied from environment settings.
+func (cfg *config) ParseOverlay(ctx context.Context, name string, arguments []string) (context.Context, error) {
+	return cfg.parse(ctx, name, arguments, false)
+}
+
+func (cfg *config) parse(ctx context.Context, name string, arguments []string, reset bool) (context.Context, error) {
+	fs := cfg.flagset(name, reset)
 	err := fs.Parse(arguments)
 	switch err {
 	case nil:
@@ -197,7 +270,7 @@ func (cfg *config) Parse(ctx context.Context, name string, arguments []string) (
 
 // Help implements zugzug.Helper by explaining the flags and positional arguments configured by the parser.
 func (cfg *config) Help(name string) string {
-	fs := cfg.flagset(name)
+	fs := cfg.flagset(name, true)
 	var buf strings.Builder
 	buf.WriteString(`COMMAND: `)
 	buf.WriteString(name)
@@ -245,20 +318,26 @@ func (cfg *config) Help(name string) string {
 
 // BoolFlag implements zugzug.BoolFlagger, allowing zugzug to add global boolean flags like -q / --quiet
 func (cfg *config) BoolFlag(p *bool, name, shorthand string, usage string) {
-	def := *p
-	cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet) {
-		fs.BoolVarP(p, name, shorthand, def, usage)
+	var once sync.Once
+	var def bool
+	cfg.flagOptions = append(cfg.flagOptions, func(fs *pflag.FlagSet, reset bool) {
+		once.Do(func() { def = *p })
+		val := *p
+		if reset {
+			val = def
+		}
+		fs.BoolVarP(p, name, shorthand, val, usage)
 	})
 }
 
 type ctxArgs struct{}
 
 // flagset composes a new flagset with the provided name and applies options.
-func (cfg *config) flagset(name string) *pflag.FlagSet {
+func (cfg *config) flagset(name string, reset bool) *pflag.FlagSet {
 	fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
 	fs.Usage = func() {} // do nothing, we will return nil, nil instead.
 	for _, opt := range cfg.flagOptions {
-		opt(fs)
+		opt(fs, reset)
 	}
 	return fs
 }

@@ -4,6 +4,7 @@
 // This source code is licensed under the BSD-style license found in the
 // LICENSE file in the root directory of this source tree.
 
+// Package worker manages context-scoped task execution state so once-by-default tasks can be isolated or re-run.
 package worker
 
 import (

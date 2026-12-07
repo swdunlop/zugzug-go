@@ -4,6 +4,8 @@
 // This source code is licensed under the BSD-style license found in the
 // LICENSE file in the root directory of this source tree.
 
+// Package zug executes Go tasks sequentially or in parallel with once-by-default deduplication,
+// error aggregation, and panic recovery.
 package zug
 
 import (
@@ -23,6 +25,12 @@ import (
 // in the derived context will not affect the parent.
 func WithLocalState(ctx context.Context) context.Context {
 	return worker.With(ctx, worker.LocalState())
+}
+
+// WithEmptyState returns a derived context with an empty task state table via worker.EmptyState so tasks run in the
+// parent context can run again in the derived context.
+func WithEmptyState(ctx context.Context) context.Context {
+	return worker.With(ctx, worker.EmptyState())
 }
 
 // Run will run each of the tasks in the order they are specified, sequentially, waiting until they complete

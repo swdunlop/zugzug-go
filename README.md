@@ -21,8 +21,8 @@ The library is built around a handful of deliberate choices:
 
 | Package | Purpose |
 | --- | --- |
-| `github.com/swdunlop/zugzug-go` (`zugzug`) | Binds tasks as CLI or REPL commands (`Main`, `New`, `Tasks`, `Default`, `CommandName`, `Settings`, `Verbosity`, `Console`, `Exit`). |
-| `github.com/swdunlop/zugzug-go/zug` | Core task runner: `Run` (serial), `Start` (parallel), `New`, `Alias`, `Task`/`NamedTask`, `Error`/`Errors`, and `Debug`. |
+| `github.com/swdunlop/zugzug-go` (`zugzug`) | Binds tasks as CLI or REPL commands (`Main`, `New`, `Task`/`Tasks`, `Default`, `CommandName`, `Setting`/`Settings`, `Verbosity`, `Console`, `Exit`). |
+| `github.com/swdunlop/zugzug-go/zug` | Core task runner: `Run` (serial), `Start` (parallel), `New`, `Alias`, `WithLocalState`, `WithEmptyState`, `Task`/`NamedTask`, `Error`/`Errors`, and `Debug`. |
 | `github.com/swdunlop/zugzug-go/zug/worker` | Context-scoped task state tracking (`With`, `LocalState`, `EmptyState`) to isolate or re-run once-by-default tasks. |
 | `github.com/swdunlop/zugzug-go/zug/parser` | Declarative `pflag`-backed flag parsing (`New`, `String`, `Int`, `Bool`, `Duration`, `Time`, `StringSlice`, `Var`, etc.), `Arg`/`Example` help metadata, and `Custom()` pass-through args. |
 | `github.com/swdunlop/zugzug-go/zug/console` | Context-carried virtual console (`With`, `From`, `Print`/`Printf`, `Run`, `Eval`, `Do`, `Command`, `Tee*`, `Indent`, verbosity controls, and POSIX command formatting). |
@@ -114,7 +114,7 @@ func RunVet(ctx context.Context) error {
 
 ### Embedding in a REPL or Host Application
 
-Use `zugzug.New` instead of `zugzug.Main` when you want to drive command dispatch yourself—for example, inside a REPL, test suite, or host application. Pass `zugzug.CommandName("")` to omit the executable prefix from help text, `zugzug.Console(...)` (or `console.With` on the context) to route I/O, and `worker.EmptyState()` when commands should be re-runnable across turns:
+Use `zugzug.New` instead of `zugzug.Main` when you want to drive command dispatch yourself—for example, inside a REPL, test suite, or host application. Pass `zugzug.CommandName("")` to omit the executable prefix from help text, `zugzug.Console(...)` (or `console.With` on the context) to route I/O, and `zug.WithEmptyState(ctx)` when commands should be re-runnable across turns:
 
 ```go
 cli, err := zugzug.New(
@@ -128,7 +128,7 @@ if err != nil {
 	return err
 }
 
-err = cli.Run(worker.With(ctx, worker.EmptyState()), args...)
+err = cli.Run(zug.WithEmptyState(ctx), args...)
 ```
 
 See [./example/example.go](./example/example.go) for a complete runnable program.
@@ -137,17 +137,19 @@ See [./example/example.go](./example/example.go) for a complete runnable program
 
 - **Matching order:** Tasks are matched by longest word prefix (with ties broken by registration order), so multi-word commands like `build linux arm64` and `build linux` can be registered in any order without shadowing each other.
 - **Task chaining vs. parsers:** When tasks do not have a parser, `zugzug` lets callers chain multiple tasks in a single invocation (`mytool build test`). Once a task has a parser—including when `zugzug.Verbosity()` is enabled, which attaches a parser to every task—that parser consumes the remaining arguments.
-- **Once-by-default execution:** Calling `zug.Run` or `zug.Start` with the same task function more than once in the same worker context only executes it the first time and returns the recorded error thereafter. Use `worker.With(ctx, worker.EmptyState())` to start with a clean slate or `worker.LocalState()` to snapshot prior results without leaking new ones back to the parent context.
+- **Settings and flag precedence:** When a variable is bound to both a `Setting` (environment variable) and a `Parser` flag, precedence is default < environment setting < explicit CLI flag, and `--help` still succeeds even if an environment variable is malformed.
+- **Once-by-default execution:** Calling `zug.Run` or `zug.Start` with the same task function more than once in the same worker context only executes it the first time and returns the recorded error thereafter. Use `zug.WithEmptyState(ctx)` (or `worker.With(ctx, worker.EmptyState())`) to start with a clean slate, or `zug.WithLocalState(ctx)` to snapshot prior results without leaking new ones back to the parent context.
 - **Console verbosity modes:**
   - *Normal (default):* prints `>> <command>` to stderr, buffers the command's stderr, and only flushes that stderr (indented) if the command returns an error.
   - *Verbose (`-v` / `console.Verbose()`):* prints `>> <command>` and streams indented stderr live.
   - *Quiet (`-q` / `console.Quiet()`):* prints neither the command nor its stderr unless the command fails.
   - *Silent (`-s` / `console.Silent()`):* suppresses command tracing and discards command stderr.
+  - Note: command trace lines include novel variables added via `console.Env` / `console.FullEnv`; use `console.Silent()` (or `console.Quiet()` for non-failing commands) when passing secrets.
 - **Clean exit codes:** Returning `zugzug.Exit(code)` from a task causes `zugzug.Main` to exit with `code` without printing an error banner.
 
 ## Status
 
-`zugzug-go` is used regularly in both work and public projects and is stable for day-to-day use, with a `v1` release planned after a thorough API review.
+`zugzug-go` is used regularly in both work and public projects with a stable `v1` API (Go 1.20+).
 
 ## License
 
