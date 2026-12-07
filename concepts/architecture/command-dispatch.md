@@ -3,9 +3,10 @@ type: Architecture
 title: "CLI and REPL Command Dispatch"
 description: "How the root zugzug package maps tasks to subcommands, resolves environment settings, parses flags, formats help, and supports REPL embedding."
 tags: [architecture, cli, repl, settings, dispatch]
-generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:08:24Z"}
+generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:30:15Z"}
 verified:
   - {by: "human:swdunlop", at: "2026-12-07T00:12:13Z"}
+  - {by: "human:swdunlop", at: "2026-12-07T00:35:18Z"}
 ---
 # Entry Points: `Main` vs. `New`
 
@@ -21,24 +22,24 @@ Every configuration automatically registers a built-in `help` task and sets the 
 Tasks are registered via `zugzug.Tasks` slices:
 
 - **Name derivation:** If `Name` is non-empty, it is tokenized on whitespace (`\s+`) to support multi-word commands (e.g., `list go sources`). If `Name` is empty, the function name is extracted via `zug.New(Fn)`, stripped of package prefix and `-fm` suffix, and converted to kebab-case (`ListGoSources` → `list-go-sources`).
-- **Context hooks captured at bind time:** `zugzug.Console(...)` and `zugzug.Verbosity()` append context hooks to `cfg.with`. Each `boundTask` copies the current `cfg.with` slice when bound, so option order relative to `zugzug.Tasks` determines which hooks apply to which tasks.
+- **Context hooks captured at bind time:** `zugzug.Console(...)` appends context hooks to `cfg.with`. Each `boundTask` copies the current `cfg.with` slice when bound, so option order relative to `zugzug.Tasks` determines which console options apply to which tasks. `zugzug.Verbosity()` applies globally after all options are registered, regardless of option order.
 - **First-match prefix lookup:** `cfg.match(args...)` scans registered tasks in declaration order and returns the first task whose word sequence matches the prefix of `args`. More specific multi-word commands must therefore be registered before shorter prefixes.
 
 # Two-Phase Dispatch and Chaining
 
 `config.Run(ctx, args...)` separates argument planning from task execution:
 
-1. **Plan loop:** While `args` is non-empty, `Run` matches the leading command, applies its `Settings`, strips the matched command words, runs its `Parser` (if any), and applies its `with` context hooks, appending a `{ctx, task}` job.
+1. **Plan loop:** While `args` is non-empty, `Run` matches the leading command, strips the matched command words, runs its `Parser` (if any), applies its context hooks, checks for trailing `-h`/`--help`, and applies its `Settings` (after help checks so invalid environment variables do not block `--help`), appending a `{ctx, task}` job.
    - Leading `-h` / `--help` on the command line is rewritten to `help`.
    - Trailing `-h` / `--help` after a parserless task stops planning and prints topic help immediately.
    - If a task has a `Parser`, `Parse` receives the full command name and all remaining arguments, and consumes the rest of `args` (`args = nil`). Returning `(nil, nil)` from `Parse` triggers topic help.
-   - If `cfg.parserHooks` is non-empty (such as when `zugzug.Verbosity()` is enabled), a parserless task is automatically shimmed with `parser.New()` so global flags are accepted—which also means it consumes remaining arguments instead of chaining.
+   - If `cfg.parserHooks` is non-empty (such as when `zugzug.Verbosity()` is enabled), `New` attaches `parser.New()` to parserless tasks and runs each hook once per distinct parser so global flags appear in both parsing and `help <topic>`—which also means those tasks consume remaining arguments instead of chaining.
    - Without a parser or parser hooks, remaining `args` continue through the plan loop, allowing multiple tasks to be chained in one invocation.
 2. **Execution loop:** Every planned job runs sequentially via `zug.Run(job.ctx, job.task)`, stopping at the first error.
 
 # Environment Settings
 
-`zugzug.Settings` binds environment variable names to Go variable pointers (`*string` assigned directly; other types parsed with `fmt.Sscan`). Settings are looked up from `console.From(ctx).Env()` rather than `os.Getenv`, preserving context isolation when embedded or tested.
+`zugzug.Settings` binds environment variable names to Go variable pointers (`*string` assigned directly, `*time.Duration` parsed via `time.ParseDuration`, `encoding.TextUnmarshaler` via `UnmarshalText`, and other types parsed with `fmt.Sscan`). Settings are looked up from `console.From(ctx).Env()` rather than `os.Getenv`, preserving context isolation when embedded or tested.
 
 Help output lists every unique setting across all tasks under `SETTINGS:` (and per-task settings in topic help), printing each variable's current dereferenced value as `(default: ...)` when non-empty.
 

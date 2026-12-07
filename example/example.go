@@ -78,7 +78,7 @@ func Sleep(ctx context.Context) error {
 	c2, cancel := context.WithTimeout(ctx, sleepTime)
 	defer cancel()
 	<-c2.Done()
-	if c2.Err() != nil {
+	if ctx.Err() != nil {
 		return fmt.Errorf(`sleep interrupted`)
 	}
 	return nil

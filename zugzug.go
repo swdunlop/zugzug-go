@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"text/tabwriter"
@@ -35,7 +36,7 @@ func Main(options ...Option) {
 	if errors.As(err, &exit) {
 		os.Exit(int(exit))
 	}
-	println(`!!`, err.Error())
+	_, _ = fmt.Fprintln(os.Stderr, `!!`, err.Error())
 	os.Exit(1)
 }
 
@@ -55,11 +56,29 @@ func New(options ...Option) (Interface, error) {
 		tasks:       make([]boundTask, 0, 32),
 		defaultTask: `help`,
 	}
-	cfg.bindTask(zug.Alias(`help`, zug.New(cfg.provideHelp)), cfg, nil, ``)
+	cfg.bindTask(helpTask{cfg}, cfg, nil, ``)
 	for _, option := range options {
 		option.apply(cfg)
 		if cfg.err != nil {
 			return nil, cfg.err
+		}
+	}
+	if len(cfg.parserHooks) > 0 {
+		applied := make(map[any]bool, len(cfg.tasks))
+		for i := range cfg.tasks {
+			task := &cfg.tasks[i]
+			if task.parser == nil {
+				task.parser = parser.New() // shim in a parser.
+			}
+			if reflect.TypeOf(task.parser).Comparable() {
+				if applied[task.parser] {
+					continue
+				}
+				applied[task.parser] = true
+			}
+			for _, hook := range cfg.parserHooks {
+				hook(task.parser)
+			}
 		}
 	}
 	return cfg, nil
@@ -82,10 +101,14 @@ type Tasks []struct {
 
 func (seq Tasks) apply(cfg *config) {
 	for _, it := range seq {
+		name := strings.TrimSpace(it.Name)
+		if it.Fn == nil {
+			cfg.err = fmt.Errorf(`task %q has nil function`, name)
+			return
+		}
 		var task zug.NamedTask
-		name := it.Name
 		if name != `` {
-			task = zug.Alias(it.Name, zug.New(it.Fn))
+			task = zug.Alias(name, zug.New(it.Fn))
 		} else {
 			task = zug.New(it.Fn).(zug.NamedTask)
 			name = task.TaskName()
@@ -120,7 +143,9 @@ func CommandName(name string) Option {
 
 type config struct {
 	with        []contextHook
+	postWith    []contextHook
 	parserHooks []parserHook
+	beforeParse []func()
 	tasks       []boundTask
 	err         error
 	topics      []string
@@ -132,10 +157,11 @@ func (cfg *config) Parse(ctx context.Context, _ string, args []string) (context.
 	if len(args) == 0 {
 		return ctx, nil
 	}
-	if len(args) > 1 {
-		return nil, fmt.Errorf(`cannot provide help for more than one argument`)
+	switch args[0] {
+	case `--help`, `-h`:
+		return ctx, nil
 	}
-	return context.WithValue(ctx, ctxHelpTopic{}, args[0]), nil
+	return context.WithValue(ctx, ctxHelpTopic{}, strings.Join(args, ` `)), nil
 }
 
 func (cfg *config) Usage(name string) string { return name + ` help [topic]` }
@@ -166,21 +192,12 @@ func (cfg *config) Run(ctx context.Context, args ...string) error {
 		if task == nil {
 			return fmt.Errorf(`unknown command %q; try "help" for a list of commands`, strings.Join(args, ` `))
 		}
-		if task.settings != nil {
-			err := task.settings.Apply(lookupEnv)
-			if err != nil {
-				return fmt.Errorf(`%w in %q`, err, strings.Join(task.name, ` `))
-			}
-		}
 		args = args[len(task.name):]
 		taskCtx := ctx
-		if task.parser == nil && len(cfg.parserHooks) > 0 {
-			task.parser = parser.New() // shim in a parser.
-		}
 		if task.parser != nil {
 			var err error
-			for _, hook := range cfg.parserHooks {
-				hook(task.parser)
+			for _, reset := range cfg.beforeParse {
+				reset()
 			}
 			parseName := cfg.baseCommandName()
 			taskName := strings.Join(task.name, ` `)
@@ -201,11 +218,20 @@ func (cfg *config) Run(ctx context.Context, args ...string) error {
 		for _, with := range task.with {
 			taskCtx = with(taskCtx)
 		}
+		for _, with := range cfg.postWith {
+			taskCtx = with(taskCtx)
+		}
 		if len(args) > 0 {
 			switch args[0] {
 			case `--help`, `-h`:
 				// stop planning work, give the user help.
 				return cfg.explainTopic(ctx, strings.Join(task.name, ` `))
+			}
+		}
+		if task.settings != nil {
+			err := task.settings.Apply(lookupEnv)
+			if err != nil {
+				return fmt.Errorf(`%w in %q`, err, strings.Join(task.name, ` `))
 			}
 		}
 		jobs = append(jobs, job{ctx: taskCtx, task: task.task})
@@ -278,7 +304,7 @@ func (cfg *config) provideHelp(ctx context.Context) error {
 func (cfg *config) explainTopic(ctx context.Context, topic string) error {
 	task := cfg.matchStr(topic)
 	if task == nil {
-		return fmt.Errorf(`no help available for "%q"`, topic)
+		return fmt.Errorf(`no help available for %q`, topic)
 	}
 	argv0 := cfg.baseCommandName()
 	helpName := argv0 + ` ` + topic
@@ -291,6 +317,9 @@ func (cfg *config) explainTopic(ctx context.Context, topic string) error {
 		_ = console.PrintError(ctx, helper.Help(helpName))
 	} else {
 		_ = console.PrintError(ctx, `COMMAND:`, helpName)
+	}
+	if task.use != `` {
+		_ = console.PrintError(ctx, task.use)
 	}
 
 	if len(task.settings) > 0 {
@@ -410,16 +439,21 @@ func Verbosity() Option {
 			verbose = false
 			silent  = false
 		)
+		cfg.beforeParse = append(cfg.beforeParse, func() {
+			quiet = false
+			verbose = false
+			silent = false
+		})
 		cfg.parserHooks = append(cfg.parserHooks, func(fs parser.Interface) {
 			bf, ok := fs.(parser.BoolFlagger)
 			if !ok {
 				return
 			}
-			bf.BoolFlag(&verbose, `verbose`, `v`, `logs commands their stderr to stderr`)
+			bf.BoolFlag(&verbose, `verbose`, `v`, `logs commands and their stderr to stderr`)
 			bf.BoolFlag(&quiet, `quiet`, `q`, `only logs commands and their stderr to stderr if they fail`)
 			bf.BoolFlag(&silent, `silent`, `s`, `suppresses command logging entirely`)
 		})
-		cfg.with = append(cfg.with, func(ctx context.Context) context.Context {
+		cfg.postWith = append(cfg.postWith, func(ctx context.Context) context.Context {
 			switch {
 			case verbose:
 				ctx = console.With(ctx, console.Verbose())
@@ -468,3 +502,8 @@ func (ex Exit) Error() string { return fmt.Sprint(`exit code `, int(ex)) }
 type parserHook func(parser.Interface)
 
 type contextHook func(context.Context) context.Context
+
+type helpTask struct{ cfg *config }
+
+func (t helpTask) RunTask(ctx context.Context) error { return t.cfg.provideHelp(ctx) }
+func (t helpTask) TaskName() string                  { return `help` }

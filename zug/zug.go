@@ -115,6 +115,9 @@ func toTasks(tasks []any) ([]Task, error) {
 }
 
 func toTask(t any) (Task, error) {
+	if t == nil {
+		return nil, fmt.Errorf(`cannot convert nil to a task`)
+	}
 	if t, ok := t.(Task); ok {
 		return t, nil
 	}
@@ -122,6 +125,9 @@ func toTask(t any) (Task, error) {
 	rv := reflect.ValueOf(t)
 	if rv.Kind() != reflect.Func {
 		return nil, fmt.Errorf(`cannot convert %v to a task`, rv.Type())
+	}
+	if rv.IsNil() {
+		return nil, fmt.Errorf(`cannot convert nil %v to a task`, rv.Type())
 	}
 	pc := rv.Pointer()
 
@@ -143,7 +149,7 @@ type fnTask struct {
 }
 
 func (t fnTask) RunTask(ctx context.Context) error {
-	return worker.Run(ctx, 0, t.fn)
+	return worker.Run(ctx, uint(t.pc), t.fn)
 }
 
 func (t fnTask) TaskName() string { return pcTaskName(t.pc) }
@@ -176,6 +182,15 @@ func (errs Errors) Error() string {
 	default:
 		return fmt.Sprintf(`%v errors`, len(errs))
 	}
+}
+
+// Unwrap returns the underlying task errors so errors.Is and errors.As can inspect them.
+func (errs Errors) Unwrap() []error {
+	out := make([]error, len(errs))
+	for i := range errs {
+		out[i] = errs[i]
+	}
+	return out
 }
 
 func runTask(ctx context.Context, task Task) (e Error) {
@@ -215,6 +230,11 @@ type Error struct {
 // Error implements the error interface by returning a string indicating the "task: error".
 func (err Error) Error() string {
 	return fmt.Sprintf(`%v: %v`, err.Task, err.Err)
+}
+
+// Unwrap returns the underlying error so errors.Is and errors.As can inspect it.
+func (err Error) Unwrap() error {
+	return err.Err
 }
 
 func taskName(t Task) string {

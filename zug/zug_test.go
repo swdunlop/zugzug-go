@@ -1,0 +1,117 @@
+package zug_test
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+
+	"github.com/swdunlop/zugzug-go/zug"
+	"github.com/swdunlop/zugzug-go/zug/worker"
+)
+
+var (
+	countErrA atomic.Int32
+	countErrB atomic.Int32
+	countVoidA atomic.Int32
+	countVoidB atomic.Int32
+)
+
+func taskErrA() error { countErrA.Add(1); return nil }
+func taskErrB() error { countErrB.Add(1); return nil }
+func taskVoidA()      { countVoidA.Add(1) }
+func taskVoidB()      { countVoidB.Add(1) }
+
+func TestRunDistinctNoContextFuncs(t *testing.T) {
+	countErrA.Store(0)
+	countErrB.Store(0)
+	countVoidA.Store(0)
+	countVoidB.Store(0)
+
+	ctx := worker.With(context.Background(), worker.EmptyState())
+	if err := zug.Run(ctx, taskErrA, taskErrB, taskErrA, taskVoidA, taskVoidB, taskVoidA); err != nil {
+		t.Fatalf("zug.Run failed: %v", err)
+	}
+	if got := countErrA.Load(); got != 1 {
+		t.Errorf("taskErrA ran %d times, want 1", got)
+	}
+	if got := countErrB.Load(); got != 1 {
+		t.Errorf("taskErrB ran %d times, want 1", got)
+	}
+	if got := countVoidA.Load(); got != 1 {
+		t.Errorf("taskVoidA ran %d times, want 1", got)
+	}
+	if got := countVoidB.Load(); got != 1 {
+		t.Errorf("taskVoidB ran %d times, want 1", got)
+	}
+}
+
+func TestRunStopsOnFirstErrorAndUnwraps(t *testing.T) {
+	sentinel := errors.New("first failed")
+	secondRan := false
+
+	first := func(context.Context) error { return sentinel }
+	second := func(context.Context) error { secondRan = true; return nil }
+
+	ctx := worker.With(context.Background(), worker.EmptyState())
+	err := zug.Run(ctx, first, second)
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("expected errors.Is(err, sentinel), got %v", err)
+	}
+	if secondRan {
+		t.Fatal("expected second task not to run after first failed")
+	}
+}
+
+func TestStartParallelAggregatesErrors(t *testing.T) {
+	errA := errors.New("fail A")
+	errB := errors.New("fail B")
+	var finished atomic.Int32
+
+	taskA := zug.New(func(context.Context) error { finished.Add(1); return errA })
+	taskB := zug.New(func(context.Context) error { finished.Add(1); return errB })
+	taskC := zug.New(func(context.Context) error { finished.Add(1); return nil })
+
+	ctx := worker.With(context.Background(), worker.EmptyState())
+	err := zug.Start(ctx, taskA, taskB, taskC)
+	if finished.Load() != 3 {
+		t.Fatalf("expected all 3 tasks to finish, got %d", finished.Load())
+	}
+	if !errors.Is(err, errA) || !errors.Is(err, errB) {
+		t.Fatalf("expected aggregated error to match errA and errB, got %v", err)
+	}
+	var errs zug.Errors
+	if !errors.As(err, &errs) || len(errs) != 2 {
+		t.Fatalf("expected zug.Errors of length 2, got %#v", err)
+	}
+}
+
+func TestToTaskInvalidInputs(t *testing.T) {
+	ctx := worker.With(context.Background(), worker.EmptyState())
+	var nilFn func()
+
+	for _, bad := range []any{nil, nilFn, 123, func(int) {}} {
+		if err := zug.Run(ctx, bad); err == nil {
+			t.Errorf("expected error for invalid task %#v, got nil", bad)
+		}
+	}
+}
+
+func TestPanicRecovery(t *testing.T) {
+	ctx := worker.With(context.Background(), worker.EmptyState())
+	panicker := zug.Alias("panicker", zug.New(func(context.Context) error {
+		panic("kaboom")
+	}))
+
+	err := zug.Run(ctx, panicker)
+	var taskErr zug.Error
+	if !errors.As(err, &taskErr) {
+		t.Fatalf("expected zug.Error, got %T (%v)", err, err)
+	}
+	if taskErr.Task != "panicker" {
+		t.Errorf("expected task name panicker, got %q", taskErr.Task)
+	}
+	if len(taskErr.Stack) == 0 {
+		t.Error("expected captured stack frames on panic")
+	}
+}

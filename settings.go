@@ -8,9 +8,11 @@ package zugzug
 
 import (
 	"context"
+	"encoding"
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/swdunlop/zugzug-go/zug/console"
 )
@@ -30,7 +32,7 @@ func (seq Settings) Apply(lookup func(string) (string, bool)) error {
 		}
 		if value, ok := lookup(it.Name); ok {
 			if err := set(it.Var, value); err != nil {
-				return err
+				return fmt.Errorf(`setting %s: %w`, it.Name, err)
 			}
 		}
 	}
@@ -56,10 +58,18 @@ func set(target any, value string) error {
 	switch target := target.(type) {
 	case *string:
 		*target = value
+	case *time.Duration:
+		d, err := time.ParseDuration(value)
+		if err != nil {
+			return err
+		}
+		*target = d
+	case encoding.TextUnmarshaler:
+		return target.UnmarshalText([]byte(value))
 	default:
 		_, err := fmt.Sscan(value, target)
 		if err != nil {
-			return fmt.Errorf(`%w in %q`, err, target)
+			return fmt.Errorf(`%w in %q`, err, value)
 		}
 	}
 	return nil

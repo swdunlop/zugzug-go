@@ -40,7 +40,7 @@ func PrintError(ctx context.Context, args ...interface{}) error {
 	return err
 }
 
-// PrintErrorf will print the provided arguments to the console's stderr using fmt.Printf.
+// Errorf will print the provided arguments to the console's stderr using fmt.Printf.
 func Errorf(ctx context.Context, format string, args ...interface{}) error {
 	_, err := fmt.Fprintf(from(ctx).stderr, format, args...)
 	return err
@@ -92,6 +92,9 @@ func (cfg *config) withCommand(ctx context.Context, name string, args []string, 
 		cmd.Stderr = indent.Writer(&stderr, `   `)
 		defer func() {
 			if err != nil {
+				if b := stderr.Bytes(); len(b) > 0 && b[len(b)-1] != '\n' {
+					_ = stderr.WriteByte('\n')
+				}
 				_, _ = fmt.Fprintln(&stderr, `!!`, err)
 				_, _ = stderr.WriteTo(oldStderr)
 			}
@@ -112,39 +115,6 @@ func (cfg *config) withCommand(ctx context.Context, name string, args []string, 
 	return
 }
 
-//	func Console() console.Option {
-//		return console.Hook(func(ctx context.Context, cmd *exec.Cmd) func(error) error {
-//			if !Quiet || Verbose {
-//				console.PrintError(ctx, "..", console.FormatCommand(cmd))
-//			}
-//			if Verbose {
-//				return nil
-//			}
-//			var buf bytes.Buffer
-//			buf.Grow(128)
-//			if Quiet && !Verbose {
-//				console.PrintError(ctx, "..", console.FormatCommand(cmd))
-//			}
-//			out := indent.Writer(&buf, "   ")
-//				if cmd.Stderr == nil {
-//					cmd.Stderr = out
-//				} else {
-//					cmd.Stderr = io.MultiWriter(out, cmd.Stderr)
-//				}
-//				if cmd.Stdout == nil {
-//					cmd.Stdout = out
-//				} else {
-//					cmd.Stdout = io.MultiWriter(out, cmd.Stdout)
-//				}
-//				return func(err error) error {
-//					if err != nil {
-//						_, _ = io.Copy(os.Stderr, &buf)
-//					}
-//					return err
-//				}
-//			})
-//		}
-//
 // Command returns a new command with the provided name and arguments with Dir, Stdout, Stderr, Stdin and Environment
 // configured by the console.
 func Command(ctx context.Context, name string, args ...string) *exec.Cmd {
@@ -219,7 +189,11 @@ func TeeStderr(w io.Writer) Option {
 
 // TeeStdin copies input read from stdin to the specified writer.
 func TeeStdin(w io.Writer) Option {
-	return func(cfg *config) { cfg.stdin = io.TeeReader(cfg.stdin, w) }
+	return func(cfg *config) {
+		if cfg.stdin != nil {
+			cfg.stdin = io.TeeReader(cfg.stdin, w)
+		}
+	}
 }
 
 // Indent indents the stdout and stderr by the specified prefix using indent.Writer
@@ -295,7 +269,9 @@ func FullEnv(env []string) Option {
 // Env adds the provided environment variables to the console environment, use FullEnv to specify the full environment
 // without appending.
 func Env(env ...string) Option {
-	return func(cfg *config) { cfg.env = append(cfg.env, env...) }
+	return func(cfg *config) {
+		cfg.env = append(cfg.env[:len(cfg.env):len(cfg.env)], env...)
+	}
 }
 
 // Dir specifies the working directory for the console.
@@ -360,13 +336,13 @@ func FormatEnv(env ...string) string {
 // AppendCommand appends the specified command in POSIX shell format, using AppendCommandPath, AppendArgs and AppendEnv.
 func AppendCommand(buf []byte, cmd *exec.Cmd) []byte {
 	if env := variableEnv(novelEnv(cmd.Env...)...); len(env) > 0 {
-		buf = appendEnv(buf, cmd.Env...)
+		buf = appendEnv(buf, env...)
 		buf = append(buf, ' ')
 	}
 
 	buf = AppendCommandPath(buf, cmd.Path)
 
-	if len(cmd.Args) > 0 {
+	if len(cmd.Args) > 1 {
 		buf = append(buf, ' ')
 		buf = AppendArgs(buf, cmd.Args[1:]...)
 	}
@@ -416,7 +392,7 @@ func variableEnv(env ...string) []string {
 	return vars
 }
 
-var rxValidEnv = regexp.MustCompile(`^[A-Za-z0-9_]=`)
+var rxValidEnv = regexp.MustCompile(`^[A-Za-z0-9_]+=`)
 
 // novelEnv returns env, skipping items already present in os.Environ()
 func novelEnv(env ...string) []string {
@@ -437,12 +413,20 @@ func appendEnv(buf []byte, env ...string) []byte {
 	if len(env) == 0 {
 		return buf
 	}
-	for _, env := range env {
-		ofs := strings.IndexByte(env, '=')
-		buf = append(buf, env[:ofs]...)
+	wrote := false
+	for _, entry := range env {
+		ofs := strings.IndexByte(entry, '=')
+		if ofs < 0 {
+			continue
+		}
+		buf = append(buf, entry[:ofs]...)
 		buf = append(buf, '=')
-		buf = appendPOSIXValue(buf, env)
+		buf = appendPOSIXValue(buf, entry[ofs+1:])
 		buf = append(buf, ' ')
+		wrote = true
+	}
+	if !wrote {
+		return buf
 	}
 	// truncate off the trailing space.
 	return buf[: len(buf)-1 : cap(buf)]
@@ -458,16 +442,9 @@ func appendPOSIXValue(buf []byte, str string) []byte {
 func appendPOSIXLiteral(buf []byte, str string) []byte {
 	buf = append(buf, '\'')
 	for _, ch := range []byte(str) {
-		switch ch {
-		case '\r':
-			buf = append(buf, '\r')
-		case '\n':
-			buf = append(buf, '\n')
-		case '\t':
-			buf = append(buf, '\t')
-		case '\\', '\'':
-			buf = append(buf, '\\', ch)
-		default:
+		if ch == '\'' {
+			buf = append(buf, '\'', '\\', '\'', '\'')
+		} else {
 			buf = append(buf, ch)
 		}
 	}
@@ -475,4 +452,4 @@ func appendPOSIXLiteral(buf []byte, str string) []byte {
 	return buf
 }
 
-var rxValue = regexp.MustCompile(`^[^ \r\n\t*?[\]{}|&;<>'` + "`" + `\\$#!]+$`) // Note that = is okay here.
+var rxValue = regexp.MustCompile(`^[^ \r\n\t*?[\]{}()|&;<>'"` + "`" + `\\$#!]+$`) // Note that = is okay here.

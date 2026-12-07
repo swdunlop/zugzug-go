@@ -26,7 +26,7 @@ func With(ctx context.Context, options ...Option) context.Context {
 	for _, option := range options {
 		w = option(w)
 	}
-	return context.WithValue(ctx, ctxWorker{}, &w)
+	return context.WithValue(ctx, ctxWorker{}, w)
 }
 
 // EmptyState provides an option with no state tracking.  Any task started in the previous context can be run again

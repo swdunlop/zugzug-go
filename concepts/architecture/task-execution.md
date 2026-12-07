@@ -3,9 +3,10 @@ type: Architecture
 title: "Task Execution and State Isolation"
 description: "How zug and zug/worker run tasks serially or in parallel, deduplicate executions, aggregate errors, and recover panics."
 tags: [architecture, tasks, concurrency, errors]
-generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:08:24Z"}
+generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:30:15Z"}
 verified:
   - {by: "human:swdunlop", at: "2026-12-07T00:12:13Z"}
+  - {by: "human:swdunlop", at: "2026-12-07T00:35:18Z"}
 ---
 # Task Abstraction
 
@@ -30,7 +31,7 @@ Task names for plain functions are derived from `runtime.FuncForPC` with Go's `-
 
 Tasks are expected to either be idempotent or execute at most once. `zugzug-go` uses two distinct deduplication mechanisms depending on how a task is constructed:
 
-1. **Function tasks (`fnTask`)**: plain functions passed directly to `zug.Run` or `zug.Start` delegate to `worker.Run(ctx, 0, fn)`. `zug/worker` keys results by `(id, funcPC)` inside a mutex-guarded map of `sync.Once` entries, defaulting to a package-level `globalWorker`.
+1. **Function tasks (`fnTask`)**: plain functions passed directly to `zug.Run` or `zug.Start` delegate to `worker.Run(ctx, uint(t.pc), t.fn)` so adapted `func() error` and `func()` wrappers keep distinct keys per original function. `zug/worker` keys results by `(id, funcPC)` inside a mutex-guarded map of `sync.Once` entries, defaulting to a package-level `globalWorker`.
 2. **Wrapped tasks (`zug.New`)**: `zug.New(fn)` returns a `*wrapTask` holding its own embedded `sync.Once` and cached `err`. Its memoization is bound to that `wrapTask` instance rather than to `zug/worker`'s context table.
 
 `zug/worker` defines two context-scoping options for `fnTask` execution:
@@ -46,7 +47,7 @@ Every task invocation runs inside `runTask`, which wraps failures in `zug.Error{
 - Panics are caught with `recover()`, converted to an `error`, and annotated with up to 64 stack frames via `runtime.Callers`.
 - Setting `zug.Debug = true` re-panics after capturing the stack so debuggers and test runners can inspect the original panic directly.
 
-`zug.Errors.Error()` returns `""` for zero errors, the single error's message for one error, and `"<N> errors"` when multiple parallel tasks fail.
+`zug.Error` implements `Unwrap() error` and `zug.Errors` implements `Unwrap() []error` so `errors.Is` and `errors.As` traverse task error wrappers (including `zugzug.Exit`). `zug.Errors.Error()` returns `""` for zero errors, the single error's message for one error, and `"<N> errors"` when multiple parallel tasks fail.
 
 # Related Concepts
 

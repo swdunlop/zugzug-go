@@ -31,7 +31,8 @@ func (custom) Parse(ctx context.Context, name string, arguments []string) (conte
 
 // Args returns the unparsed arguments from the parser.
 func Args(ctx context.Context) []string {
-	return ctx.Value(ctxArgs{}).([]string)
+	args, _ := ctx.Value(ctxArgs{}).([]string)
+	return args
 }
 
 // New constructs a new parser using pflag flags.
