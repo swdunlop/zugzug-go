@@ -67,8 +67,12 @@ func set(target any, value string) error {
 	case encoding.TextUnmarshaler:
 		return target.UnmarshalText([]byte(value))
 	default:
-		_, err := fmt.Sscan(value, target)
-		if err != nil {
+		var trail string
+		n, err := fmt.Sscan(value, target, &trail)
+		if n > 1 {
+			return fmt.Errorf(`unexpected trailing %q in %q`, trail, value)
+		}
+		if n == 0 && err != nil {
 			return fmt.Errorf(`%w in %q`, err, value)
 		}
 	}

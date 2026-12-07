@@ -16,8 +16,8 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// Custom returns a Parser that does not really parse -- it just captures the arguments for later access using
-// Args with the context.  The provided usage is provided as literal usage if `--help` is invoked.
+// Custom returns a Parser that does not parse flags -- it captures all remaining arguments verbatim for later access
+// using Args with the context.
 func Custom() Interface {
 	return custom{}
 }

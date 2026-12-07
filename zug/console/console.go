@@ -101,18 +101,36 @@ func (cfg *config) withCommand(ctx context.Context, name string, args []string, 
 		}()
 	case verboseVerbosity:
 		_, _ = cfg.stderr.Write(buf)
+		nt := &newlineTracker{w: indent.Writer(cmd.Stderr, `   `)}
+		cmd.Stderr = nt
 		defer func() {
 			if err != nil {
+				if nt.wrote && !nt.endedWithNewline {
+					_, _ = cfg.stderr.Write([]byte{'\n'})
+				}
 				_, _ = fmt.Fprintln(cfg.stderr, `!!`, err)
 			}
 		}()
-		cmd.Stderr = indent.Writer(cmd.Stderr, `   `)
 	case silentVerbosity:
 		cmd.Stderr = io.Discard
 	}
 
 	err = do(cmd)
 	return
+}
+
+type newlineTracker struct {
+	w                io.Writer
+	wrote            bool
+	endedWithNewline bool
+}
+
+func (t *newlineTracker) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		t.wrote = true
+		t.endedWithNewline = p[len(p)-1] == '\n'
+	}
+	return t.w.Write(p)
 }
 
 // Command returns a new command with the provided name and arguments with Dir, Stdout, Stderr, Stdin and Environment

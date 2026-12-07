@@ -180,6 +180,12 @@ func TestSettingsParsingAndHelpWithInvalidEnv(t *testing.T) {
 	if !strings.Contains(err.Error(), "COUNT") || strings.Contains(err.Error(), "%!q") {
 		t.Fatalf("unexpected settings error message: %v", err)
 	}
+
+	// Trailing garbage on a numeric env var must be rejected.
+	trailingCtx := console.With(context.Background(), console.FullEnv([]string{"COUNT=4abc"}))
+	if err := cli.Run(trailingCtx, "serve"); err == nil {
+		t.Fatal("expected error for trailing garbage in COUNT=4abc")
+	}
 }
 
 func TestTasksValidation(t *testing.T) {
@@ -297,5 +303,98 @@ func TestLongestPrefixMatchAndHelp(t *testing.T) {
 	// Unknown sub-topic under an existing prefix must error rather than matching the prefix.
 	if err := cli.Run(ctx, "help", "build", "bogus"); err == nil {
 		t.Fatal("expected error for unknown topic 'build bogus'")
+	}
+}
+
+func TestConsoleOptionAppliesToHelpAndSettings(t *testing.T) {
+	var errOut bytes.Buffer
+	port := "8080"
+	var flagVal string
+
+	cli, err := zugzug.New(
+		zugzug.CommandName(""),
+		zugzug.Console(console.Stderr(&errOut), console.Env("PORT=7777")),
+		zugzug.Tasks{
+			{
+				Name: "serve",
+				Use:  "serves HTTP",
+				Settings: zugzug.Settings{
+					{Var: &port, Name: "PORT", Use: "listen port"},
+				},
+				Fn: func(context.Context) error { return nil },
+			},
+			{
+				Name:   "parsed",
+				Use:    "parsed command",
+				Parser: parser.New(parser.String(&flagVal, "flag", "f", "a flag")),
+				Fn:     func(context.Context) error { return nil },
+			},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Top-level help must write to zugzug.Console's Stderr.
+	if err := cli.Run(context.Background(), "help"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut.String(), "COMMANDS:") {
+		t.Fatalf("expected help output in zugzug.Console stderr, got %q", errOut.String())
+	}
+
+	// Topic --help on both parserless and parser-backed tasks must write to zugzug.Console's Stderr.
+	errOut.Reset()
+	if err := cli.Run(context.Background(), "serve", "--help"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut.String(), "serves HTTP") {
+		t.Fatalf("expected parserless --help in zugzug.Console stderr, got %q", errOut.String())
+	}
+
+	errOut.Reset()
+	if err := cli.Run(context.Background(), "parsed", "--help"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut.String(), "--flag") {
+		t.Fatalf("expected parsed --help in zugzug.Console stderr, got %q", errOut.String())
+	}
+
+	// Settings must see env vars injected by zugzug.Console(console.Env(...)).
+	if err := cli.Run(worker.With(context.Background(), worker.EmptyState()), "serve"); err != nil {
+		t.Fatal(err)
+	}
+	if port != "7777" {
+		t.Fatalf("expected PORT=7777 from zugzug.Console, got %q", port)
+	}
+}
+
+func TestDefaultMultiWordAndHelpDoesNotMutateCallerArgs(t *testing.T) {
+	ran := false
+	var errOut bytes.Buffer
+	cli, err := zugzug.New(
+		zugzug.Default("list go sources"),
+		zugzug.Console(console.Stderr(&errOut)),
+		zugzug.Tasks{
+			{Name: "list go sources", Fn: func(context.Context) error { ran = true; return nil }},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := cli.Run(worker.With(context.Background(), worker.EmptyState())); err != nil {
+		t.Fatalf("default multi-word task failed: %v", err)
+	}
+	if !ran {
+		t.Fatal("expected multi-word default task to run")
+	}
+
+	callerArgs := []string{"--help"}
+	if err := cli.Run(context.Background(), callerArgs...); err != nil {
+		t.Fatal(err)
+	}
+	if callerArgs[0] != "--help" {
+		t.Fatalf("Run mutated caller args slice: got %q, want %q", callerArgs[0], "--help")
 	}
 }

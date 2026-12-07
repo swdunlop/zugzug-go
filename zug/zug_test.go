@@ -114,6 +114,31 @@ func TestPanicRecovery(t *testing.T) {
 	if len(taskErr.Stack) == 0 {
 		t.Error("expected captured stack frames on panic")
 	}
+
+	// Retrying a panicked wrapTask must not falsely return nil.
+	if err2 := zug.Run(ctx, panicker); err2 == nil {
+		t.Fatal("expected non-nil error on retry of panicked wrapTask")
+	}
+
+	// Retrying a panicked worker-backed function task must also not falsely return nil.
+	panickingFn := func(context.Context) error { panic("fn-kaboom") }
+	if err1 := zug.Run(ctx, panickingFn); err1 == nil {
+		t.Fatal("expected panic error on first fn call")
+	}
+	if err2 := zug.Run(ctx, panickingFn); err2 == nil {
+		t.Fatal("expected non-nil error on retry of panicked fn task")
+	}
+}
+
+type unnamedTask struct{ err error }
+
+func (u unnamedTask) RunTask(context.Context) error { return u.err }
+
+func TestUnnamedTaskErrorFormatting(t *testing.T) {
+	err := zug.Run(context.Background(), unnamedTask{err: errors.New("boom")})
+	if err == nil || err.Error() != "boom" {
+		t.Fatalf("expected %q for unnamed task error, got %v", "boom", err)
+	}
 }
 
 func TestWithLocalState(t *testing.T) {

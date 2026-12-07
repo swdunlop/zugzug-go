@@ -8,6 +8,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"sync"
 )
@@ -85,9 +86,20 @@ func (w *worker) run(ctx context.Context, id uint, fn func(context.Context) erro
 		w.state[rid] = state
 	}
 	w.control.Unlock()
-	state.once.Do(func() { state.err = fn(ctx) })
+	state.once.Do(func() {
+		panicked := true
+		defer func() {
+			if panicked {
+				state.err = errTaskPanicked
+			}
+		}()
+		state.err = fn(ctx)
+		panicked = false
+	})
 	return state.err
 }
+
+var errTaskPanicked = errors.New(`task panicked`)
 
 type resultID struct {
 	id uint

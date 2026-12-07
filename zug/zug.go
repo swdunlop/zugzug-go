@@ -8,6 +8,7 @@ package zug
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"runtime"
@@ -24,7 +25,7 @@ func WithLocalState(ctx context.Context) context.Context {
 	return worker.With(ctx, worker.LocalState())
 }
 
-// Run will run each of the tasks in the order they are specified, sequentially, waiting until they complete and
+// Run will run each of the tasks in the order they are specified, sequentially, waiting until they complete
 // and stopping at the first failure.
 func Run(ctx context.Context, tasks ...any) error {
 	actualTasks, err := toTasks(tasks)
@@ -93,9 +94,20 @@ type wrapTask struct {
 }
 
 func (t *wrapTask) RunTask(ctx context.Context) error {
-	t.once.Do(func() { t.err = t.fn(ctx) })
+	t.once.Do(func() {
+		panicked := true
+		defer func() {
+			if panicked {
+				t.err = errTaskPanicked
+			}
+		}()
+		t.err = t.fn(ctx)
+		panicked = false
+	})
 	return t.err
 }
+
+var errTaskPanicked = errors.New(`task panicked`)
 
 func (t *wrapTask) TaskName() string {
 	return fnTaskName(t.fn)
@@ -226,8 +238,14 @@ type Error struct {
 	Stack []uintptr // Only set if a panic occurred during the task.
 }
 
-// Error implements the error interface by returning a string indicating the "task: error".
+// Error implements the error interface by returning a string indicating the "task: error" (or just the error if unnamed).
 func (err Error) Error() string {
+	if err.Err == nil {
+		return ``
+	}
+	if err.Task == `` {
+		return err.Err.Error()
+	}
 	return fmt.Sprintf(`%v: %v`, err.Task, err.Err)
 }
 

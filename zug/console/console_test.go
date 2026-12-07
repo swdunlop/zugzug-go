@@ -124,6 +124,17 @@ func TestVerbosityModes(t *testing.T) {
 		}
 	})
 
+	t.Run("verbose_failure_adds_newline_before_bang", func(t *testing.T) {
+		var stderr bytes.Buffer
+		ctx := console.With(context.Background(), console.Stderr(&stderr), console.Verbose())
+		if err := console.Run(ctx, "sh", "-c", "printf 'no-newline' >&2; exit 1"); err == nil {
+			t.Fatal("expected error")
+		}
+		if !strings.Contains(stderr.String(), "   no-newline\n!! ") {
+			t.Fatalf("expected newline before !! banner in verbose mode, got %q", stderr.String())
+		}
+	})
+
 	t.Run("silent_discards_all_stderr", func(t *testing.T) {
 		var stderr bytes.Buffer
 		ctx := console.With(context.Background(), console.Stderr(&stderr), console.Silent())

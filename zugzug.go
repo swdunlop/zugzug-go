@@ -65,6 +65,7 @@ func New(options ...Option) (Interface, error) {
 			return nil, cfg.err
 		}
 	}
+	cfg.tasks[0].with = append([]contextHook{}, cfg.with...)
 	if len(cfg.parserHooks) > 0 {
 		applied := make(map[any]bool, len(cfg.tasks))
 		for i := range cfg.tasks {
@@ -163,17 +164,17 @@ func (cfg *config) Parse(ctx context.Context, _ string, args []string) (context.
 	return context.WithValue(ctx, ctxHelpTopic{}, strings.Join(args, ` `)), nil
 }
 
-func (cfg *config) Usage(name string) string { return name + ` help [topic]` }
-
 type ctxHelpTopic struct{}
 
 func (cfg *config) Run(ctx context.Context, args ...string) error {
 	if len(args) == 0 {
-		args = []string{cfg.defaultTask}
+		if def := strings.TrimSpace(cfg.defaultTask); def != `` {
+			args = rxSpace.Split(def, -1)
+		}
 	} else {
 		switch args[0] {
 		case `--help`, `-h`:
-			args[0] = `help`
+			args = append([]string{`help`}, args[1:]...)
 		}
 	}
 
@@ -183,8 +184,6 @@ func (cfg *config) Run(ctx context.Context, args ...string) error {
 	}
 	var jobs []job
 
-	lookupEnv := envLookup(ctx)
-
 	for len(args) > 0 {
 		// TODO: support for using "--" to separate arguments from the command and its flags.
 		task := cfg.match(args...)
@@ -193,6 +192,9 @@ func (cfg *config) Run(ctx context.Context, args ...string) error {
 		}
 		args = args[len(task.name):]
 		taskCtx := ctx
+		for _, with := range task.with {
+			taskCtx = with(taskCtx)
+		}
 		if task.parser != nil {
 			var err error
 			for _, reset := range cfg.beforeParse {
@@ -205,17 +207,15 @@ func (cfg *config) Run(ctx context.Context, args ...string) error {
 			} else {
 				parseName += ` ` + taskName
 			}
-			taskCtx, err = task.parser.Parse(ctx, parseName, args)
+			parsedCtx, err := task.parser.Parse(taskCtx, parseName, args)
 			if err != nil {
 				return err
 			}
-			if taskCtx == nil {
-				return cfg.explainTopic(ctx, strings.Join(task.name, ` `))
+			if parsedCtx == nil {
+				return cfg.explainTopic(taskCtx, taskName)
 			}
+			taskCtx = parsedCtx
 			args = nil // we assume the parser has consumed all arguments
-		}
-		for _, with := range task.with {
-			taskCtx = with(taskCtx)
 		}
 		for _, with := range cfg.postWith {
 			taskCtx = with(taskCtx)
@@ -224,11 +224,11 @@ func (cfg *config) Run(ctx context.Context, args ...string) error {
 			switch args[0] {
 			case `--help`, `-h`:
 				// stop planning work, give the user help.
-				return cfg.explainTopic(ctx, strings.Join(task.name, ` `))
+				return cfg.explainTopic(taskCtx, strings.Join(task.name, ` `))
 			}
 		}
 		if task.settings != nil {
-			err := task.settings.Apply(lookupEnv)
+			err := task.settings.Apply(envLookup(taskCtx))
 			if err != nil {
 				return fmt.Errorf(`%w in %q`, err, strings.Join(task.name, ` `))
 			}
