@@ -1,0 +1,56 @@
+---
+type: Architecture
+title: "CLI and REPL Command Dispatch"
+description: "How the root zugzug package maps tasks to subcommands, resolves environment settings, parses flags, formats help, and supports REPL embedding."
+tags: [architecture, cli, repl, settings, dispatch]
+generated: {by: "antigravity/gemini-4", at: "2026-12-07T00:08:24Z"}
+verified:
+  - {by: "human:swdunlop", at: "2026-12-07T00:12:13Z"}
+---
+# Entry Points: `Main` vs. `New`
+
+The root `zugzug` package exposes two ways to run a command table:
+
+- **`zugzug.Main(options...)`** installs an `os.Interrupt` signal context, builds a configuration via `New`, runs `os.Args[1:]`, and exits the process. Returning a `zugzug.Exit(code)` error exits with `code` silently; any other non-nil error prints `!! <err>` and exits with status `1`.
+- **`zugzug.New(options...)`** returns a `zugzug.Interface` (`Run(ctx, args...) error`) with no process-global side effects, allowing callers to embed dispatch inside a REPL, test harness, or larger application.
+
+Every configuration automatically registers a built-in `help` task and sets the default task (when `args` is empty) to `"help"`, overridable via `zugzug.Default(name)`.
+
+# Task Registration and Matching
+
+Tasks are registered via `zugzug.Tasks` slices:
+
+- **Name derivation:** If `Name` is non-empty, it is tokenized on whitespace (`\s+`) to support multi-word commands (e.g., `list go sources`). If `Name` is empty, the function name is extracted via `zug.New(Fn)`, stripped of package prefix and `-fm` suffix, and converted to kebab-case (`ListGoSources` → `list-go-sources`).
+- **Context hooks captured at bind time:** `zugzug.Console(...)` and `zugzug.Verbosity()` append context hooks to `cfg.with`. Each `boundTask` copies the current `cfg.with` slice when bound, so option order relative to `zugzug.Tasks` determines which hooks apply to which tasks.
+- **First-match prefix lookup:** `cfg.match(args...)` scans registered tasks in declaration order and returns the first task whose word sequence matches the prefix of `args`. More specific multi-word commands must therefore be registered before shorter prefixes.
+
+# Two-Phase Dispatch and Chaining
+
+`config.Run(ctx, args...)` separates argument planning from task execution:
+
+1. **Plan loop:** While `args` is non-empty, `Run` matches the leading command, applies its `Settings`, strips the matched command words, runs its `Parser` (if any), and applies its `with` context hooks, appending a `{ctx, task}` job.
+   - Leading `-h` / `--help` on the command line is rewritten to `help`.
+   - Trailing `-h` / `--help` after a parserless task stops planning and prints topic help immediately.
+   - If a task has a `Parser`, `Parse` receives the full command name and all remaining arguments, and consumes the rest of `args` (`args = nil`). Returning `(nil, nil)` from `Parse` triggers topic help.
+   - If `cfg.parserHooks` is non-empty (such as when `zugzug.Verbosity()` is enabled), a parserless task is automatically shimmed with `parser.New()` so global flags are accepted—which also means it consumes remaining arguments instead of chaining.
+   - Without a parser or parser hooks, remaining `args` continue through the plan loop, allowing multiple tasks to be chained in one invocation.
+2. **Execution loop:** Every planned job runs sequentially via `zug.Run(job.ctx, job.task)`, stopping at the first error.
+
+# Environment Settings
+
+`zugzug.Settings` binds environment variable names to Go variable pointers (`*string` assigned directly; other types parsed with `fmt.Sscan`). Settings are looked up from `console.From(ctx).Env()` rather than `os.Getenv`, preserving context isolation when embedded or tested.
+
+Help output lists every unique setting across all tasks under `SETTINGS:` (and per-task settings in topic help), printing each variable's current dereferenced value as `(default: ...)` when non-empty.
+
+# Help and REPL Support
+
+`baseCommandName()` defaults to the base filename of `os.Args[0]` (with `.exe` trimmed). Calling `zugzug.CommandName(name)` overrides it; passing `""` omits the executable prefix from both `COMMANDS:` listings and per-command help headers for REPL-style interfaces.
+
+Per-topic help prefers `task.parser.(Helper)` over `task.task.(Helper)`, falling back to `COMMAND: <name>`.
+
+# Related Concepts
+
+- [Package Architecture](package-boundaries.md)
+- [Task Execution and State Isolation](task-execution.md)
+- [Declarative Flag and Argument Parsing](flag-parsing.md)
+- [Context-Scoped Console and Command Tracing](console-and-tracing.md)
